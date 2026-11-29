@@ -161,23 +161,61 @@ def speak_button(label, text_to_speak, language_tag="ar-MA"):
     )
 
 
+class TranslationUnavailable(Exception):
+    pass
+
+
 def translate_darija_text(text, target_language):
-    """Traduction courte via l’API MyMemory; aucun texte n’est conservé côté serveur."""
+    """Essaie plusieurs fournisseurs afin d’éviter un blocage sur un quota partagé."""
     if len(text.encode("utf-8")) > 500:
         raise ValueError("Le message est trop long. Enregistrez une phrase plus courte.")
-    response = requests.get(
-        "https://api.mymemory.translated.net/get",
-        params={"q": text, "langpair": f"ar|{target_language}"},
-        timeout=20,
+    providers = [
+        (
+            "LibreTranslate · Argos",
+            "https://translate.argosopentech.com/translate",
+            "libretranslate",
+        ),
+        (
+            "LibreTranslate · Fedilab",
+            "https://translate.fedilab.app/translate",
+            "libretranslate",
+        ),
+        (
+            "MyMemory",
+            "https://api.mymemory.translated.net/get",
+            "mymemory",
+        ),
+    ]
+    for provider_name, endpoint, provider_type in providers:
+        try:
+            if provider_type == "libretranslate":
+                response = requests.post(
+                    endpoint,
+                    json={"q": text, "source": "ar", "target": target_language, "format": "text"},
+                    timeout=8,
+                )
+                response.raise_for_status()
+                translated = response.json().get("translatedText", "").strip()
+            else:
+                response = requests.get(
+                    endpoint,
+                    params={"q": text, "langpair": f"ar|{target_language}"},
+                    timeout=8,
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if payload.get("responseStatus") != 200:
+                    raise ValueError("Le service a refusé la demande.")
+                translated = payload.get("responseData", {}).get("translatedText", "").strip()
+            translated = html.unescape(translated)
+            if translated:
+                return translated, provider_name
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            continue
+    raise TranslationUnavailable(
+        "Les services de traduction sont temporairement saturés. "
+        "Votre phrase a été reconnue; réessayez dans quelques instants."
     )
-    response.raise_for_status()
-    payload = response.json()
-    if payload.get("responseStatus") != 200:
-        raise ValueError(payload.get("responseDetails") or "La traduction n’a pas abouti.")
-    translated = payload.get("responseData", {}).get("translatedText", "").strip()
-    if not translated:
-        raise ValueError("Aucune traduction n’a été retournée.")
-    return html.unescape(translated)
 
 
 def transcribe_darija_audio(audio_upload):
@@ -364,27 +402,42 @@ elif mode == "🚕 Chauffeur":
                 try:
                     spoken_darija = transcribe_darija_audio(audio_clip)
                     target_code, target_voice = TRAVELLER_LANGUAGES[traveller_language]
-                    translated_text = translate_darija_text(spoken_darija, target_code)
                     st.session_state.driver_interpreter_result = {
                         "source": spoken_darija,
-                        "translation": translated_text,
+                        "translation": "",
                         "language": traveller_language,
                         "voice": target_voice,
+                        "target_code": target_code,
                     }
                 except sr.UnknownValueError:
                     st.error("La phrase n’a pas été comprise. Parlez près du téléphone et réessayez.")
                 except sr.RequestError:
                     st.error("La reconnaissance vocale est indisponible. Vérifiez la connexion Internet.")
-                except (requests.RequestException, ValueError) as error:
-                    st.error(f"Traduction impossible pour le moment : {error}")
+                else:
+                    try:
+                        translated_text, provider_name = translate_darija_text(spoken_darija, target_code)
+                        st.session_state.driver_interpreter_result["translation"] = translated_text
+                        st.session_state.driver_interpreter_result["provider"] = provider_name
+                    except (TranslationUnavailable, ValueError) as error:
+                        st.warning(str(error))
 
     result = st.session_state.get("driver_interpreter_result")
     if result:
         st.markdown("### 🗣️ Phrase reconnue en darija")
         st.markdown(f"<div class='card' dir='rtl' style='font-size:1.35rem'>{html.escape(result['source'])}</div>", unsafe_allow_html=True)
-        st.markdown(f"### 🌍 Traduction · {result['language']}")
-        st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
-        speak_button("Faire écouter au voyageur", result["translation"], result["voice"])
+        if result["translation"]:
+            st.markdown(f"### 🌍 Traduction · {result['language']}")
+            st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
+            st.caption(f"Traduction fournie par {result.get('provider', 'le service disponible')}.")
+            speak_button("Faire écouter au voyageur", result["translation"], result["voice"])
+        elif st.button("Réessayer la traduction", key="retry_driver_translation"):
+            try:
+                translated_text, provider_name = translate_darija_text(result["source"], result["target_code"])
+                result["translation"] = translated_text
+                result["provider"] = provider_name
+                st.rerun()
+            except (TranslationUnavailable, ValueError) as error:
+                st.warning(str(error))
     st.markdown("<div class='card' style='font-size:.9rem;margin-top:.5rem'>L’audio est envoyé à un service en ligne pour la transcription, puis le texte à un service de traduction. Évitez les informations personnelles. Traduction automatique : vérifiez le sens avant toute décision importante.</div>", unsafe_allow_html=True)
     st.write("")
     st.markdown("### 🚕 آخر الرحلات · DERNIÈRES COURSES")

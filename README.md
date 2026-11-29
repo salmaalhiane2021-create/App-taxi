@@ -1,6 +1,6 @@
 # TAXIYA — maquette Streamlit
 
-Prototype d’une application de mobilité pour les visiteurs au Maroc : taxis licenciés, prix annoncé, paiement multidevise, points de prise en charge et reçu numérique. La maquette comprend aussi un tableau de bord chauffeur et un espace partenaires.
+Prototype d’une application de mobilité pour les visiteurs au Maroc : taxis licenciés, estimation de trajet entre communes urbaines, paiement multidevise et reçu numérique. La maquette comprend aussi un espace chauffeur simplifié avec gros chiffres et lecture vocale en darija, ainsi qu’un espace partenaires.
 
 ## Lancer l’application
 
@@ -25,10 +25,12 @@ Sous Windows PowerShell, l’activation de l’environnement se fait avec :
 
 ## Parcours disponibles
 
-- **Voyageur** : choix d’un itinéraire, estimation en MAD/EUR/USD/GBP/CHF, moyen de paiement, points de prise en charge, réservation de démonstration et reçu téléchargeable.
-- **Chauffeur** : revenus et courses d’exemple, indicateurs de satisfaction et visibilité partenaire.
+- **Voyageur** : choix de deux communes urbaines, estimation en MAD et 27 autres devises, moyen de paiement, carte et reçu téléchargeable.
+- **Chauffeur** : disponibilité, gains et versements en gros caractères, courses récentes et lecture audio en darija via la synthèse vocale du navigateur.
 - **Partenaires** : demande de pré-réservation d’un transfert hôtel, aéroport, gare ou stade.
 
 ## Limites de la maquette
 
-Les tarifs, taux de change, points de prise en charge et statistiques sont des données d’exemple. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Une version de production nécessitera notamment des tarifs validés avec les opérateurs, un prestataire de paiement, une source de change à jour, les données géographiques officielles et les intégrations de réservation appropriées.
+Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les coordonnées désignent le centre approximatif des communes et ne remplacent pas une adresse de prise en charge. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Une version de production nécessitera des tarifs validés avec les opérateurs, un prestataire de paiement, un taux de change à jour, des adresses précises et des intégrations de réservation.
+
+La source des limites communales indique les données de recensement HCP et les contributeurs OpenStreetMap (licence ODbL). Voir les [informations sur les données et licences](https://communes.pages.dev/fr/).

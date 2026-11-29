@@ -23,15 +23,30 @@ Sous Windows PowerShell, l’activation de l’environnement se fait avec :
 .venv\Scripts\Activate.ps1
 ```
 
+## Connexion
+
+Sans fournisseur configuré, l’écran d’accueil propose l’accès à la démonstration. Pour activer une vraie connexion, configurez un client OpenID Connect (OIDC), par exemple Google, puis ajoutez ces valeurs aux **Secrets** de Streamlit Cloud (ou à `.streamlit/secrets.toml` en local) :
+
+```toml
+[auth]
+redirect_uri = "https://VOTRE-APP.streamlit.app/oauth2callback"
+cookie_secret = "REMPLACER_PAR_UN_SECRET_LONG_ET_ALEATOIRE"
+client_id = "VOTRE_CLIENT_ID"
+client_secret = "VOTRE_CLIENT_SECRET"
+server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
+```
+
+Enregistrez aussi l’adresse de redirection affichée ci-dessus dans la configuration du fournisseur OIDC. Ne publiez jamais `client_secret` ou `cookie_secret` sur GitHub. Une fois configurée, l’application exige la connexion OIDC avant d’afficher les espaces et propose la déconnexion.
+
 ## Parcours disponibles
 
-- **Voyageur** : choix de deux communes urbaines, estimation en MAD et 27 autres devises, moyen de paiement, carte et reçu téléchargeable.
+- **Voyageur** : choix des villes et points de départ/arrivée, estimation en MAD et 27 autres devises, moyen de paiement, carte, reçu téléchargeable et avis chauffeur avec note sur cinq étoiles et commentaire.
 - **Chauffeur** : disponibilité, gains et versements en gros caractères, courses récentes et lecture audio en darija via la synthèse vocale du navigateur. L’interprète enregistre une phrase en darija, la transcrit, la traduit dans la langue choisie et lit le résultat au voyageur.
 - **Partenaires** : demande de pré-réservation d’un transfert hôtel, aéroport, gare ou stade.
 
 ## Limites de la maquette
 
-Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les coordonnées désignent le centre approximatif des communes et ne remplacent pas une adresse de prise en charge. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué.
+Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les points nommés sont des repères indicatifs; les coordonnées de la carte désignent le centre approximatif des communes et ne remplacent pas une adresse précise. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Les avis sont conservés uniquement dans la session en cours.
 
 L’interprète utilise une reconnaissance vocale en ligne configurée pour l’arabe marocain (`ar-MA`). Pour la traduction, il essaie d’abord Google Cloud Translation si `GOOGLE_TRANSLATE_API_KEY` est configurée dans les secrets Streamlit, puis deux instances publiques LibreTranslate et MyMemory. On peut aussi configurer `MYMEMORY_EMAIL` pour augmenter le quota MyMemory. L’audio et le texte sont transmis à des services en ligne. L’usage anonyme de MyMemory est soumis à une limite quotidienne; consultez ses [conditions et quotas](https://mymemory.translated.net/doc/usagelimits.php). Si les fournisseurs refusent la demande, l’application conserve la transcription et permet de réessayer sans afficher l’erreur technique brute.
 

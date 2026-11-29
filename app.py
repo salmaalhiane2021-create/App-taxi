@@ -112,6 +112,27 @@ FALLBACK_CITIES = {
     "Sidi Ifni": (29.3797, -10.1720), "Khémisset": (33.8240, -6.0669),
 }
 
+# Points faciles à reconnaître. Les options génériques restent disponibles
+# pour les villes où aucun lieu précis n'est répertorié.
+CITY_PICKUP_POINTS = {
+    "Casablanca": ["Gare Casa-Voyageurs", "Aéroport Mohammed V", "Stade Mohammed V", "Place des Nations Unies"],
+    "Rabat": ["Gare Rabat-Agdal", "Gare Rabat-Ville", "Aéroport Rabat-Salé", "Stade Prince Moulay Abdellah"],
+    "Tanger": ["Gare Tanger-Ville", "Aéroport Tanger Ibn Battouta", "Grand Stade de Tanger"],
+    "Marrakech": ["Gare de Marrakech", "Aéroport Marrakech-Ménara", "Grand Stade de Marrakech"],
+    "Fès": ["Gare de Fès", "Aéroport Fès-Saïss", "Complexe sportif de Fès"],
+}
+
+
+def points_for_city(city_name):
+    return ["Centre-ville", "Gare principale", "Zone taxi officielle"] + CITY_PICKUP_POINTS.get(city_name, []) + ["Autre point"]
+
+
+def auth_is_configured():
+    try:
+        return bool(st.secrets.get("auth", {}).get("redirect_uri"))
+    except Exception:
+        return False
+
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def load_cities():
@@ -287,9 +308,41 @@ if "receipt" not in st.session_state:
     st.session_state.receipt = None
 if "rides" not in st.session_state:
     st.session_state.rides = 1
+if "reviews" not in st.session_state:
+    st.session_state.reviews = []
+
+
+# Écran de connexion avant l'affichage des espaces.
+oidc_enabled = auth_is_configured()
+if oidc_enabled:
+    is_logged_in = bool(getattr(st.user, "is_logged_in", False))
+    if not is_logged_in:
+        st.markdown("## 🚕 TAXIYA")
+        header("", "Connexion", "Connectez-vous pour accéder à votre espace.")
+        if st.button("Se connecter", type="primary", use_container_width=True):
+            st.login()
+        st.stop()
+else:
+    if not st.session_state.get("demo_access", False):
+        st.markdown("## 🚕 TAXIYA")
+        header("", "Bienvenue", "Accédez à la démonstration TAXIYA.")
+        st.info("La connexion sécurisée sera activée après la configuration d’un fournisseur OIDC dans les secrets Streamlit.")
+        if st.button("Entrer dans l’application", type="primary", use_container_width=True):
+            st.session_state.demo_access = True
+            st.rerun()
+        st.stop()
 
 with st.sidebar:
     st.markdown("## 🚕 TAXIYA")
+    if oidc_enabled:
+        account_name = getattr(st.user, "name", "") or getattr(st.user, "email", "")
+        if account_name:
+            st.caption(account_name)
+        if st.button("Se déconnecter", use_container_width=True):
+            st.logout()
+    elif st.button("Quitter la démonstration", use_container_width=True):
+        st.session_state.demo_access = False
+        st.rerun()
     st.divider()
     mode = st.radio("Choisir l’espace", ["🧳 Voyageur", "🚕 Chauffeur", "🏨 Partenaires"], label_visibility="collapsed")
 
@@ -319,6 +372,15 @@ if mode == "🧳 Voyageur":
         with destination_col:
             destination_key = st.selectbox("🏁 Ville d’arrivée", city_options, index=rabat_option, key="destination_city")
         origin, destination = city_data[origin_key], city_data[destination_key]
+        pickup_col, dropoff_col = st.columns(2)
+        with pickup_col:
+            pickup_point = st.selectbox("📍 Point de prise en charge", points_for_city(origin["name"]), key="pickup_point")
+            if pickup_point == "Autre point":
+                pickup_point = st.text_input("Précisez le lieu de départ", key="pickup_custom").strip() or "Lieu à préciser"
+        with dropoff_col:
+            dropoff_point = st.selectbox("🏁 Point d’arrivée", points_for_city(destination["name"]), key="dropoff_point")
+            if dropoff_point == "Autre point":
+                dropoff_point = st.text_input("Précisez le lieu d’arrivée", key="dropoff_custom").strip() or "Lieu à préciser"
         route = f"{origin['name']} → {destination['name']}"
         distance_km = haversine_km(origin, destination) * 1.25
         distance_km = max(3, distance_km)
@@ -341,6 +403,8 @@ if mode == "🧳 Voyageur":
             st.session_state.receipt = {
                 "id": "TX-" + uuid.uuid4().hex[:8].upper(),
                 "route": route,
+                "pickup_point": pickup_point,
+                "dropoff_point": dropoff_point,
                 "fare_mad": fare_mad,
                 "fare_display": money(fx_fare, currency),
                 "currency": currency,
@@ -353,7 +417,7 @@ if mode == "🧳 Voyageur":
             st.rerun()
     with right:
         st.markdown('<div class="card-title">Carte</div>', unsafe_allow_html=True)
-        st.caption("Repères au centre des villes.")
+        st.caption("La carte indique les villes. Les points sélectionnés sont affichés dans le reçu.")
         coords = pd.DataFrame({
             "latitude": [origin["lat"], destination["lat"]],
             "longitude": [origin["lon"], destination["lon"]],
@@ -369,7 +433,8 @@ if mode == "🧳 Voyageur":
         with rc1:
             st.markdown(
                 f"<div class='receipt'><span class='pill'>Simulation · {receipt['id']}</span>"
-                f"<div style='margin:1rem 0 .25rem;font-weight:700;font-size:1.15rem'>{receipt['route']}</div>"
+                f"<div style='margin:1rem 0 .25rem;font-weight:700;font-size:1.15rem'>{html.escape(receipt['route'])}</div>"
+                f"<div class='fine'>Départ : {html.escape(receipt.get('pickup_point', ''))}<br>Arrivée : {html.escape(receipt.get('dropoff_point', ''))}</div>"
                 f"<div class='fine'>{receipt['time']}</div><hr>"
                 f"<div style='display:flex;justify-content:space-between'><span>Prix estimatif</span><b>{receipt['fare_display']}</b></div>"
                 f"<div style='display:flex;justify-content:space-between;margin-top:.45rem'><span>Paiement choisi</span><b>{receipt['payment']}</b></div>"
@@ -380,11 +445,39 @@ if mode == "🧳 Voyageur":
             receipt_text = (
                 f"TAXIYA — Reçu de démonstration\nRéférence : {receipt['id']}\n"
                 f"Trajet : {receipt['route']}\nDate : {receipt['time']}\n"
+                f"Départ : {receipt.get('pickup_point', '')}\nArrivée : {receipt.get('dropoff_point', '')}\n"
                 f"Payé : {receipt['fare_display']} ({receipt['currency']})\n"
                 f"Montant chauffeur : {money(receipt['fare_mad'])}\nPaiement : {receipt['payment']}\n"
             )
             st.download_button("Télécharger le reçu", receipt_text, file_name=f"recu-{receipt['id']}.txt", mime="text/plain", use_container_width=True)
             st.caption("Réservation et paiement simulés. Aucune carte n’est débitée.")
+
+        st.write("")
+        st.markdown("### Donner un avis sur le chauffeur")
+        if st.session_state.get("last_review_id") == receipt["id"]:
+            st.success("Merci pour votre avis.")
+        with st.form(f"driver_review_{receipt['id']}"):
+            stars = st.radio(
+                "Votre note",
+                [1, 2, 3, 4, 5],
+                index=4,
+                format_func=lambda value: "★" * value + "☆" * (5 - value),
+                horizontal=True,
+            )
+            review_comment = st.text_area("Votre commentaire", max_chars=500, placeholder="Écrivez votre avis sur le trajet…")
+            review_submit = st.form_submit_button("Envoyer mon avis", type="primary")
+        if review_submit:
+            if not review_comment.strip():
+                st.warning("Ajoutez un commentaire pour envoyer votre avis.")
+            else:
+                st.session_state.reviews.append({
+                    "ride_id": receipt["id"],
+                    "stars": stars,
+                    "comment": review_comment.strip(),
+                })
+                st.session_state.last_review_id = receipt["id"]
+                st.rerun()
+        st.caption("Avis de démonstration : ils sont conservés uniquement pendant cette session.")
 
 elif mode == "🚕 Chauffeur":
     header("", "Mon tableau de bord", "Appuyez sur Lecture pour écouter.")

@@ -33,7 +33,16 @@ Sous Windows PowerShell, l’activation de l’environnement se fait avec :
 
 Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les coordonnées désignent le centre approximatif des communes et ne remplacent pas une adresse de prise en charge. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué.
 
-L’interprète utilise une reconnaissance vocale en ligne configurée pour l’arabe marocain (`ar-MA`). Pour la traduction, il essaie deux instances publiques LibreTranslate, puis MyMemory en dernier recours. L’audio et le texte sont transmis à des services en ligne. L’usage anonyme de MyMemory est soumis à une limite quotidienne; consultez ses [conditions et quotas](https://mymemory.translated.net/doc/usagelimits.php). Si les fournisseurs refusent la demande, l’application conserve la transcription et permet de réessayer sans afficher l’erreur technique brute. Le navigateur du téléphone doit aussi disposer d’une voix dans la langue du voyageur pour lire la traduction. Les instances publiques peuvent être indisponibles ou appliquer leurs propres limites; une version de production devra intégrer un fournisseur avec des conditions de disponibilité, confidentialité et volume adaptées.
+L’interprète utilise une reconnaissance vocale en ligne configurée pour l’arabe marocain (`ar-MA`). Pour la traduction, il essaie d’abord Google Cloud Translation si `GOOGLE_TRANSLATE_API_KEY` est configurée dans les secrets Streamlit, puis deux instances publiques LibreTranslate et MyMemory. On peut aussi configurer `MYMEMORY_EMAIL` pour augmenter le quota MyMemory. L’audio et le texte sont transmis à des services en ligne. L’usage anonyme de MyMemory est soumis à une limite quotidienne; consultez ses [conditions et quotas](https://mymemory.translated.net/doc/usagelimits.php). Si les fournisseurs refusent la demande, l’application conserve la transcription et permet de réessayer sans afficher l’erreur technique brute.
+
+Les trois commandes de lecture audio utilisent un lecteur audio intégré à Streamlit et une synthèse vocale MP3. Dans les paramètres **Secrets** de Streamlit Cloud, les valeurs optionnelles se déclarent ainsi (ne les ajoutez jamais à GitHub) :
+
+```toml
+GOOGLE_TRANSLATE_API_KEY = "votre-cle-api"
+MYMEMORY_EMAIL = "votre-adresse-email"
+```
+
+Google Cloud Translation exige un projet Google Cloud et peut entraîner des frais au-delà de son quota gratuit mensuel; vérifiez les [tarifs officiels](https://cloud.google.com/translate/pricing). Les instances publiques peuvent être indisponibles ou appliquer leurs propres limites; une version de production devra intégrer des fournisseurs avec des conditions de disponibilité, confidentialité et volume adaptées.
 
 Une version de production nécessitera des tarifs validés avec les opérateurs, un prestataire de paiement, un taux de change à jour, des adresses précises et des intégrations de réservation.
 

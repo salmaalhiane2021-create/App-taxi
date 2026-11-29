@@ -2,13 +2,13 @@ import uuid
 import math
 import html
 import io
-import json
 from datetime import datetime
 
 import pandas as pd
 import requests
 import speech_recognition as sr
 import streamlit as st
+from gtts import gTTS
 
 
 st.set_page_config(
@@ -151,14 +151,30 @@ def haversine_km(a, b):
     return 6371 * 2 * math.asin(math.sqrt(angle))
 
 
-def speak_button(label, text_to_speak, language_tag="ar-MA"):
-    """Bouton de lecture vocale via la synthèse vocale intégrée au navigateur."""
-    safe_text = json.dumps(text_to_speak, ensure_ascii=False)
-    safe_language = json.dumps(language_tag)
-    st.components.v1.html(
-        f"""<button aria-label="{label}" onclick="const u=new SpeechSynthesisUtterance({safe_text});u.lang={safe_language};u.rate=.9;speechSynthesis.cancel();speechSynthesis.speak(u);" style="width:100%;min-height:64px;background:#111;color:#fff;border:2px solid #111;border-radius:12px;font-size:20px;font-weight:700;cursor:pointer">🔊 {label}</button>""",
-        height=74,
-    )
+@st.cache_data(ttl=3600, max_entries=64, show_spinner=False)
+def make_speech_audio(text_to_speak, language_code):
+    """Génère un MP3 lisible avec le lecteur audio natif de Streamlit."""
+    audio_file = io.BytesIO()
+    gTTS(text=text_to_speak, lang=language_code).write_to_fp(audio_file)
+    return audio_file.getvalue()
+
+
+def audio_player(text_to_speak, language_code, label):
+    try:
+        st.caption(label)
+        st.audio(
+            make_speech_audio(text_to_speak, language_code),
+            format="audio/mpeg",
+        )
+    except Exception:
+        st.caption(f"Audio momentanément indisponible : {label.lower()}.")
+
+
+def optional_secret(name):
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except Exception:
+        return ""
 
 
 class TranslationUnavailable(Exception):
@@ -170,6 +186,11 @@ def translate_darija_text(text, target_language):
     if len(text.encode("utf-8")) > 500:
         raise ValueError("Le message est trop long. Enregistrez une phrase plus courte.")
     providers = [
+        (
+            "Google Cloud Translation",
+            "https://translation.googleapis.com/language/translate/v2",
+            "google",
+        ),
         (
             "LibreTranslate · Argos",
             "https://translate.argosopentech.com/translate",
@@ -186,7 +207,10 @@ def translate_darija_text(text, target_language):
             "mymemory",
         ),
     ]
+    google_key = optional_secret("GOOGLE_TRANSLATE_API_KEY")
     for provider_name, endpoint, provider_type in providers:
+        if provider_type == "google" and not google_key:
+            continue
         try:
             if provider_type == "libretranslate":
                 response = requests.post(
@@ -196,10 +220,23 @@ def translate_darija_text(text, target_language):
                 )
                 response.raise_for_status()
                 translated = response.json().get("translatedText", "").strip()
+            elif provider_type == "google":
+                response = requests.post(
+                    endpoint,
+                    params={"key": google_key},
+                    json={"q": text, "source": "ar", "target": target_language, "format": "text"},
+                    timeout=12,
+                )
+                response.raise_for_status()
+                translated = response.json()["data"]["translations"][0]["translatedText"].strip()
             else:
+                memory_params = {"q": text, "langpair": f"ar|{target_language}"}
+                contact_email = optional_secret("MYMEMORY_EMAIL")
+                if contact_email:
+                    memory_params["de"] = contact_email
                 response = requests.get(
                     endpoint,
-                    params={"q": text, "langpair": f"ar|{target_language}"},
+                    params=memory_params,
                     timeout=8,
                 )
                 response.raise_for_status()
@@ -213,8 +250,8 @@ def translate_darija_text(text, target_language):
         except (requests.RequestException, ValueError, KeyError, TypeError):
             continue
     raise TranslationUnavailable(
-        "Les services de traduction sont temporairement saturés. "
-        "Votre phrase a été reconnue; réessayez dans quelques instants."
+        "Aucun service de traduction n’a répondu. Votre phrase est conservée : "
+        "réessayez ou configurez GOOGLE_TRANSLATE_API_KEY dans les secrets Streamlit."
     )
 
 
@@ -380,10 +417,10 @@ elif mode == "🚕 Chauffeur":
     left_driver, right_driver = st.columns(2, gap="large")
     with left_driver:
         st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>💰 فلوس اليوم · AUJOURD’HUI</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>640 MAD</div><div style='font-size:1.15rem'>8 courses terminées</div></div>", unsafe_allow_html=True)
-        speak_button("Écouter mes gains", "الربح ديالك اليوم 640 درهم. درتي 8 رحلات.")
+        audio_player("الربح ديالك اليوم 640 درهم. درتي 8 رحلات.", "ar", "Écouter mes gains")
     with right_driver:
         st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>🧾 الفلوس اللي غادي توصلك · À RECEVOIR</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>0 MAD</div><div style='font-size:1.15rem'>Tout est versé</div></div>", unsafe_allow_html=True)
-        speak_button("Écouter mes versements", "ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.")
+        audio_player("ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.", "ar", "Écouter mes versements")
 
     st.write("")
     st.markdown("## 🎙️ تواصل مع المسافر · INTERPRÈTE")
@@ -429,7 +466,7 @@ elif mode == "🚕 Chauffeur":
             st.markdown(f"### 🌍 Traduction · {result['language']}")
             st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
             st.caption(f"Traduction fournie par {result.get('provider', 'le service disponible')}.")
-            speak_button("Faire écouter au voyageur", result["translation"], result["voice"])
+            audio_player(result["translation"], result["target_code"], "Faire écouter la traduction au voyageur")
         elif st.button("Réessayer la traduction", key="retry_driver_translation"):
             try:
                 translated_text, provider_name = translate_darija_text(result["source"], result["target_code"])
@@ -438,12 +475,12 @@ elif mode == "🚕 Chauffeur":
                 st.rerun()
             except (TranslationUnavailable, ValueError) as error:
                 st.warning(str(error))
-    st.markdown("<div class='card' style='font-size:.9rem;margin-top:.5rem'>L’audio est envoyé à un service en ligne pour la transcription, puis le texte à un service de traduction. Évitez les informations personnelles. Traduction automatique : vérifiez le sens avant toute décision importante.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='card' style='font-size:.9rem;margin-top:.5rem'>L’audio est envoyé à un service en ligne pour la transcription. La phrase transcrite peut être envoyée à un service de traduction et de synthèse vocale. Évitez les informations personnelles. Vérifiez le sens de la traduction avant toute décision importante.</div>", unsafe_allow_html=True)
     st.write("")
     st.markdown("### 🚕 آخر الرحلات · DERNIÈRES COURSES")
     st.markdown("<div class='card'><div style='font-size:1.3rem;font-weight:700'>1　Casablanca → Centre-ville</div><div style='font-size:1.15rem'>65 MAD　 ·　 Payée ✅</div></div>", unsafe_allow_html=True)
     st.markdown("<div class='card'><div style='font-size:1.3rem;font-weight:700'>2　Hôtel → Stade</div><div style='font-size:1.15rem'>75 MAD　 ·　 Payée ✅</div></div>", unsafe_allow_html=True)
-    st.caption("Données fictives de démonstration. Le bouton audio utilise la voix installée sur le téléphone.")
+    st.caption("Données fictives de démonstration. Utilisez les lecteurs audio pour écouter les messages en darija.")
 
 else:
     header("Services tourisme & événements", "La mobilité continue après 2030.", "Préparez les trajets de vos clients et proposez une expérience d’arrivée plus fluide, toute l’année.")

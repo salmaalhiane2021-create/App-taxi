@@ -1,10 +1,13 @@
 import uuid
 import math
-from datetime import datetime
+import html
+import io
 import json
+from datetime import datetime
 
 import pandas as pd
 import requests
+import speech_recognition as sr
 import streamlit as st
 
 
@@ -72,6 +75,18 @@ CURRENCY_NAMES = {
     "DKK": "Couronne danoise", "PLN": "Zloty polonais", "TRY": "Livre turque",
     "BRL": "Real brésilien", "MXN": "Peso mexicain", "ZAR": "Rand sud-africain",
 }
+TRAVELLER_LANGUAGES = {
+    "Français": ("fr", "fr-FR"), "English · Anglais": ("en", "en-US"),
+    "Español · Espagnol": ("es", "es-ES"), "Deutsch · Allemand": ("de", "de-DE"),
+    "Italiano · Italien": ("it", "it-IT"), "Português · Portugais": ("pt", "pt-PT"),
+    "Nederlands · Néerlandais": ("nl", "nl-NL"), "Türkçe · Turc": ("tr", "tr-TR"),
+    "Русский · Russe": ("ru", "ru-RU"), "中文 · Chinois": ("zh-CN", "zh-CN"),
+    "日本語 · Japonais": ("ja", "ja-JP"), "한국어 · Coréen": ("ko", "ko-KR"),
+    "हिन्दी · Hindi": ("hi", "hi-IN"), "اردو · Ourdou": ("ur", "ur-PK"),
+    "العربية · Arabe": ("ar", "ar"), "Polski · Polonais": ("pl", "pl-PL"),
+    "Svenska · Suédois": ("sv", "sv-SE"), "Bahasa Indonesia · Indonésien": ("id", "id-ID"),
+    "Українська · Ukrainien": ("uk", "uk-UA"), "বাংলা · Bengali": ("bn", "bn-BD"),
+}
 
 FALLBACK_CITIES = {
     "Agadir": (30.4278, -9.5981), "Al Hoceïma": (35.2446, -3.9317),
@@ -130,14 +145,41 @@ def haversine_km(a, b):
     return 6371 * 2 * math.asin(math.sqrt(angle))
 
 
-def speak_button(label, arabic_text, component_key):
+def speak_button(label, text_to_speak, component_key, language_tag="ar-MA"):
     """Bouton de lecture vocale via la synthèse vocale intégrée au navigateur."""
-    safe_text = json.dumps(arabic_text, ensure_ascii=False)
+    safe_text = json.dumps(text_to_speak, ensure_ascii=False)
+    safe_language = json.dumps(language_tag)
     st.components.v1.html(
-        f"""<button aria-label="{label}" onclick="const u=new SpeechSynthesisUtterance({safe_text});u.lang='ar-MA';u.rate=.85;speechSynthesis.cancel();speechSynthesis.speak(u);" style="width:100%;min-height:64px;background:#111;color:#fff;border:2px solid #111;border-radius:12px;font-size:20px;font-weight:700;cursor:pointer">🔊 {label}</button>""",
+        f"""<button aria-label="{label}" onclick="const u=new SpeechSynthesisUtterance({safe_text});u.lang={safe_language};u.rate=.9;speechSynthesis.cancel();speechSynthesis.speak(u);" style="width:100%;min-height:64px;background:#111;color:#fff;border:2px solid #111;border-radius:12px;font-size:20px;font-weight:700;cursor:pointer">🔊 {label}</button>""",
         height=74,
         key=component_key,
     )
+
+
+def translate_darija_text(text, target_language):
+    """Traduction courte via l’API MyMemory; aucun texte n’est conservé côté serveur."""
+    if len(text.encode("utf-8")) > 500:
+        raise ValueError("Le message est trop long. Enregistrez une phrase plus courte.")
+    response = requests.get(
+        "https://api.mymemory.translated.net/get",
+        params={"q": text, "langpair": f"ar|{target_language}"},
+        timeout=20,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("responseStatus") != 200:
+        raise ValueError(payload.get("responseDetails") or "La traduction n’a pas abouti.")
+    translated = payload.get("responseData", {}).get("translatedText", "").strip()
+    if not translated:
+        raise ValueError("Aucune traduction n’a été retournée.")
+    return html.unescape(translated)
+
+
+def transcribe_darija_audio(audio_upload):
+    recognizer = sr.Recognizer()
+    with sr.AudioFile(io.BytesIO(audio_upload.getvalue())) as source:
+        audio = recognizer.record(source)
+    return recognizer.recognize_google(audio, language="ar-MA")
 
 
 def money(value, currency="MAD"):
@@ -299,6 +341,46 @@ elif mode == "🚕 Chauffeur":
     with right_driver:
         st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>🧾 الفلوس اللي غادي توصلك · À RECEVOIR</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>0 MAD</div><div style='font-size:1.15rem'>Tout est versé</div></div>", unsafe_allow_html=True)
         speak_button("Écouter mes versements", "ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.", "speak-driver-payout")
+
+    st.write("")
+    st.markdown("## 🎙️ تواصل مع المسافر · INTERPRÈTE")
+    st.markdown("**1. Choisissez la langue du voyageur.　2. Enregistrez votre phrase en darija.　3. Faites écouter la traduction.**")
+    with st.form("driver_interpreter_form"):
+        traveller_language = st.selectbox("Langue du voyageur", list(TRAVELLER_LANGUAGES.keys()), key="traveller_language")
+        audio_clip = st.audio_input("Appuyez pour enregistrer votre phrase en darija", sample_rate=16000, key="driver_darija_audio")
+        translate_now = st.form_submit_button("Traduire pour le voyageur", type="primary", use_container_width=True)
+
+    if translate_now:
+        st.session_state.pop("driver_interpreter_result", None)
+        if audio_clip is None:
+            st.warning("Enregistrez d’abord une phrase en darija.")
+        else:
+            with st.spinner("Écoute et traduction en cours…"):
+                try:
+                    spoken_darija = transcribe_darija_audio(audio_clip)
+                    target_code, target_voice = TRAVELLER_LANGUAGES[traveller_language]
+                    translated_text = translate_darija_text(spoken_darija, target_code)
+                    st.session_state.driver_interpreter_result = {
+                        "source": spoken_darija,
+                        "translation": translated_text,
+                        "language": traveller_language,
+                        "voice": target_voice,
+                    }
+                except sr.UnknownValueError:
+                    st.error("La phrase n’a pas été comprise. Parlez près du téléphone et réessayez.")
+                except sr.RequestError:
+                    st.error("La reconnaissance vocale est indisponible. Vérifiez la connexion Internet.")
+                except (requests.RequestException, ValueError) as error:
+                    st.error(f"Traduction impossible pour le moment : {error}")
+
+    result = st.session_state.get("driver_interpreter_result")
+    if result:
+        st.markdown("### 🗣️ Phrase reconnue en darija")
+        st.markdown(f"<div class='card' dir='rtl' style='font-size:1.35rem'>{html.escape(result['source'])}</div>", unsafe_allow_html=True)
+        st.markdown(f"### 🌍 Traduction · {result['language']}")
+        st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
+        speak_button("Faire écouter au voyageur", result["translation"], "speak-traveller-translation", result["voice"])
+    st.markdown("<div class='card' style='font-size:.9rem;margin-top:.5rem'>L’audio est envoyé à un service en ligne pour la transcription, puis le texte à un service de traduction. Évitez les informations personnelles. Traduction automatique : vérifiez le sens avant toute décision importante.</div>", unsafe_allow_html=True)
     st.write("")
     st.markdown("### 🚕 آخر الرحلات · DERNIÈRES COURSES")
     st.markdown("<div class='card'><div style='font-size:1.3rem;font-weight:700'>1　Casablanca → Centre-ville</div><div style='font-size:1.15rem'>65 MAD　 ·　 Payée ✅</div></div>", unsafe_allow_html=True)

@@ -26,11 +26,15 @@ Sous Windows PowerShell, l’activation de l’environnement se fait avec :
 ## Parcours disponibles
 
 - **Voyageur** : choix de deux communes urbaines, estimation en MAD et 27 autres devises, moyen de paiement, carte et reçu téléchargeable.
-- **Chauffeur** : disponibilité, gains et versements en gros caractères, courses récentes et lecture audio en darija via la synthèse vocale du navigateur.
+- **Chauffeur** : disponibilité, gains et versements en gros caractères, courses récentes et lecture audio en darija via la synthèse vocale du navigateur. L’interprète enregistre une phrase en darija, la transcrit, la traduit dans la langue choisie et lit le résultat au voyageur.
 - **Partenaires** : demande de pré-réservation d’un transfert hôtel, aéroport, gare ou stade.
 
 ## Limites de la maquette
 
-Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les coordonnées désignent le centre approximatif des communes et ne remplacent pas une adresse de prise en charge. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Une version de production nécessitera des tarifs validés avec les opérateurs, un prestataire de paiement, un taux de change à jour, des adresses précises et des intégrations de réservation.
+Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les coordonnées désignent le centre approximatif des communes et ne remplacent pas une adresse de prise en charge. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué.
+
+L’interprète utilise une reconnaissance vocale en ligne configurée pour l’arabe marocain (`ar-MA`) et le service de traduction MyMemory. L’audio et le texte sont transmis à ces services pour traitement. L’usage anonyme de MyMemory est soumis à une limite quotidienne; consultez ses [conditions et quotas](https://mymemory.translated.net/doc/usagelimits.php). Le navigateur du téléphone doit aussi disposer d’une voix dans la langue du voyageur pour lire la traduction. Une version de production devra intégrer des fournisseurs de reconnaissance et de traduction avec des conditions de disponibilité, confidentialité et volume adaptées.
+
+Une version de production nécessitera des tarifs validés avec les opérateurs, un prestataire de paiement, un taux de change à jour, des adresses précises et des intégrations de réservation.
 
 La source des limites communales indique les données de recensement HCP et les contributeurs OpenStreetMap (licence ODbL). Voir les [informations sur les données et licences](https://communes.pages.dev/fr/).

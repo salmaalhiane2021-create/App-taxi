@@ -275,8 +275,10 @@ def money(value, currency="MAD"):
 
 
 def header(kicker, title, subtitle):
+    kicker_html = f'<div class="eyebrow">{kicker}</div>' if kicker else ""
+    subtitle_html = f"<p>{subtitle}</p>" if subtitle else ""
     st.markdown(
-        f'<div class="hero"><div class="eyebrow">{kicker}</div><h1>{title}</h1><p>{subtitle}</p></div>',
+        f'<div class="hero">{kicker_html}<h1>{title}</h1>{subtitle_html}</div>',
         unsafe_allow_html=True,
     )
 
@@ -288,25 +290,12 @@ if "rides" not in st.session_state:
 
 with st.sidebar:
     st.markdown("## 🚕 TAXIYA")
-    st.markdown("**TAXI LICENCIÉ · MAROC**")
     st.divider()
     mode = st.radio("Choisir l’espace", ["🧳 Voyageur", "🚕 Chauffeur", "🏨 Partenaires"], label_visibility="collapsed")
-    st.divider()
-    st.markdown("<span class='pill'>MAROC · TAXIYA</span>", unsafe_allow_html=True)
-    st.markdown("<br><span class='fine'>Maquette · données indicatives</span>", unsafe_allow_html=True)
 
 
 if mode == "🧳 Voyageur":
-    header("TAXI LICENCIÉ · MAROC 2030", "Le taxi marocain, en toute simplicité.", "Choisissez deux villes, voyez un tarif estimatif et payez dans votre devise.")
-    top = st.columns(3)
-    for col, label, value, note in zip(
-        top,
-        ["Prix annoncé", "Paiement", "Réseau local"],
-        ["Avant le départ", "Carte ou mobile", "Taxis licenciés"],
-        ["Pas de surprise à l’arrivée", "MAD ou votre devise", "Partenaires de confiance"],
-    ):
-        with col:
-            st.markdown(f'<div class="card"><div class="metric-label">{label}</div><div style="font-weight:700;font-size:1.08rem">{value}</div><div class="metric-note">{note}</div></div>', unsafe_allow_html=True)
+    header("", "Réserver un taxi", "Choisissez le départ, l’arrivée et la devise.")
 
     st.write("")
     left, right = st.columns([1.12, .88], gap="large")
@@ -314,13 +303,13 @@ if mode == "🧳 Voyageur":
         st.markdown('<div class="card-title">Votre trajet</div>', unsafe_allow_html=True)
         try:
             city_data = load_cities()
-            city_source_note = f"{len(city_data)} communes urbaines disponibles · recherche par nom"
+            city_source_note = ""
         except (requests.RequestException, ValueError, KeyError) as error:
             city_data = {
                 name: {"name": name, "lat": point[0], "lon": point[1]}
                 for name, point in FALLBACK_CITIES.items()
             }
-            city_source_note = "Liste de secours · vérifiez la disponibilité de la connexion pour charger toutes les communes"
+            city_source_note = "Liste réduite temporaire."
         city_options = list(city_data.keys())
         casablanca_option = next((i for i, label in enumerate(city_options) if city_data[label]["name"].casefold() == "casablanca"), 0)
         rabat_option = next((i for i, label in enumerate(city_options) if city_data[label]["name"].casefold() == "rabat"), min(1, len(city_options) - 1))
@@ -342,10 +331,10 @@ if mode == "🧳 Voyageur":
         with c2:
             payment = st.selectbox("Moyen de paiement", ["Carte bancaire", "Apple Pay / Google Pay", "Portefeuille mobile"])
         fx_fare = fare_mad / RATES[currency]
-        st.markdown(f'<div style="margin:.8rem 0 .15rem;color:#222">Prix estimatif</div><div class="fare">{money(fx_fare, currency)}</div><div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km estimés · {minutes} min estimées · Taux de démonstration</div>', unsafe_allow_html=True)
-        st.caption(city_source_note)
-        st.write("")
-        st.markdown('<div class="fine">Estimation de démonstration calculée à partir des centres des villes. Le chauffeur reçoit son paiement en dirhams. Confirmez le tarif et la disponibilité avec un taxi licencié.</div>', unsafe_allow_html=True)
+        st.markdown(f'<div style="margin:.8rem 0 .15rem;color:#222">Prix estimatif</div><div class="fare">{money(fx_fare, currency)}</div><div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min · taux indicatif</div>', unsafe_allow_html=True)
+        if city_source_note:
+            st.caption(city_source_note)
+        st.caption("Tarif à confirmer avec le chauffeur.")
         st.write("")
         if st.button("Réserver ce taxi", type="primary", use_container_width=True):
             now = datetime.now().astimezone()
@@ -363,8 +352,8 @@ if mode == "🧳 Voyageur":
             st.session_state.rides += 1
             st.rerun()
     with right:
-        st.markdown('<div class="card-title">Carte du trajet</div>', unsafe_allow_html=True)
-        st.caption("Les marqueurs indiquent le centre approximatif de chaque commune.")
+        st.markdown('<div class="card-title">Carte</div>', unsafe_allow_html=True)
+        st.caption("Repères au centre des villes.")
         coords = pd.DataFrame({
             "latitude": [origin["lat"], destination["lat"]],
             "longitude": [origin["lon"], destination["lon"]],
@@ -379,12 +368,12 @@ if mode == "🧳 Voyageur":
         rc1, rc2 = st.columns([1.2, .8], gap="large")
         with rc1:
             st.markdown(
-                f"<div class='receipt'><span class='pill'>Réservation confirmée · {receipt['id']}</span>"
+                f"<div class='receipt'><span class='pill'>Simulation · {receipt['id']}</span>"
                 f"<div style='margin:1rem 0 .25rem;font-weight:700;font-size:1.15rem'>{receipt['route']}</div>"
-                f"<div class='fine'>{receipt['time']} · Taxi licencié partenaire</div><hr>"
-                f"<div style='display:flex;justify-content:space-between'><span>Montant réglé</span><b>{receipt['fare_display']}</b></div>"
-                f"<div style='display:flex;justify-content:space-between;margin-top:.45rem'><span>Versé au chauffeur</span><b>{money(receipt['fare_mad'])}</b></div>"
-                f"<div class='fine' style='margin-top:.8rem'>Paiement : {receipt['payment']} · Confirmation de démonstration</div></div>",
+                f"<div class='fine'>{receipt['time']}</div><hr>"
+                f"<div style='display:flex;justify-content:space-between'><span>Prix estimatif</span><b>{receipt['fare_display']}</b></div>"
+                f"<div style='display:flex;justify-content:space-between;margin-top:.45rem'><span>Paiement choisi</span><b>{receipt['payment']}</b></div>"
+                f"<div class='fine' style='margin-top:.8rem'>Montant chauffeur : {money(receipt['fare_mad'])}</div></div>",
                 unsafe_allow_html=True,
             )
         with rc2:
@@ -395,22 +384,10 @@ if mode == "🧳 Voyageur":
                 f"Montant chauffeur : {money(receipt['fare_mad'])}\nPaiement : {receipt['payment']}\n"
             )
             st.download_button("Télécharger le reçu", receipt_text, file_name=f"recu-{receipt['id']}.txt", mime="text/plain", use_container_width=True)
-            st.info("Le paiement est simulé dans cette démo. Aucune carte n’est débitée.")
-
-    st.write("")
-    with st.expander("Quelques mots utiles en darija"):
-        phrases = pd.DataFrame(
-            [
-                ["Bonjour", "Salam"],
-                ["Où est le point taxi ?", "Fin kayn blass dyal taxi ?"],
-                ["Merci", "Shukran"],
-                ["Voici mon reçu", "Hada huwa reçu dyali"],
-            ], columns=["Français", "Darija · transcription"],
-        )
-        st.dataframe(phrases, hide_index=True, use_container_width=True)
+            st.caption("Réservation et paiement simulés. Aucune carte n’est débitée.")
 
 elif mode == "🚕 Chauffeur":
-    header("ساهل وبالصوت · SIMPLE ET AUDIO", "Espace chauffeur", "Gros chiffres, peu de texte. Appuyez sur le haut-parleur pour écouter en darija.")
+    header("", "Mon tableau de bord", "Appuyez sur Lecture pour écouter.")
     available = st.toggle("🟢 Je suis disponible pour une course", value=True, key="driver_available")
     st.markdown(f"### {'✅ Disponible' if available else '⏸️ En pause'}")
     st.write("")
@@ -423,8 +400,7 @@ elif mode == "🚕 Chauffeur":
         audio_player("ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.", "ar", "Écouter mes versements")
 
     st.write("")
-    st.markdown("## 🎙️ تواصل مع المسافر · INTERPRÈTE")
-    st.markdown("**1. Choisissez la langue du voyageur.　2. Enregistrez votre phrase en darija.　3. Faites écouter la traduction.**")
+    st.markdown("## 🎙️ Traduire une phrase")
     with st.form("driver_interpreter_form"):
         traveller_language = st.selectbox("Langue du voyageur", list(TRAVELLER_LANGUAGES.keys()), key="traveller_language")
         audio_clip = st.audio_input("Appuyez pour enregistrer votre phrase en darija", sample_rate=16000, key="driver_darija_audio")
@@ -465,7 +441,6 @@ elif mode == "🚕 Chauffeur":
         if result["translation"]:
             st.markdown(f"### 🌍 Traduction · {result['language']}")
             st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
-            st.caption(f"Traduction fournie par {result.get('provider', 'le service disponible')}.")
             audio_player(result["translation"], result["target_code"], "Faire écouter la traduction au voyageur")
         elif st.button("Réessayer la traduction", key="retry_driver_translation"):
             try:
@@ -475,34 +450,13 @@ elif mode == "🚕 Chauffeur":
                 st.rerun()
             except (TranslationUnavailable, ValueError) as error:
                 st.warning(str(error))
-    st.markdown("<div class='card' style='font-size:.9rem;margin-top:.5rem'>L’audio est envoyé à un service en ligne pour la transcription. La phrase transcrite peut être envoyée à un service de traduction et de synthèse vocale. Évitez les informations personnelles. Vérifiez le sens de la traduction avant toute décision importante.</div>", unsafe_allow_html=True)
-    st.write("")
-    st.markdown("### 🚕 آخر الرحلات · DERNIÈRES COURSES")
-    st.markdown("<div class='card'><div style='font-size:1.3rem;font-weight:700'>1　Casablanca → Centre-ville</div><div style='font-size:1.15rem'>65 MAD　 ·　 Payée ✅</div></div>", unsafe_allow_html=True)
-    st.markdown("<div class='card'><div style='font-size:1.3rem;font-weight:700'>2　Hôtel → Stade</div><div style='font-size:1.15rem'>75 MAD　 ·　 Payée ✅</div></div>", unsafe_allow_html=True)
-    st.caption("Données fictives de démonstration. Utilisez les lecteurs audio pour écouter les messages en darija.")
+    st.caption("L’audio et le texte sont traités par des services en ligne. N’enregistrez pas d’informations personnelles.")
 
 else:
-    header("Services tourisme & événements", "La mobilité continue après 2030.", "Préparez les trajets de vos clients et proposez une expérience d’arrivée plus fluide, toute l’année.")
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        st.markdown('<div class="card-title">Pré-réserver un transfert</div>', unsafe_allow_html=True)
-        hotel = st.selectbox("Établissement", ["Hôtel Atlas · Casablanca", "Riad Medina · Casablanca", "Hôtel partenaire · Centre-ville", "Autre partenaire"])
-        transfer = st.selectbox("Trajet", ["Aéroport Mohammed V → Hôtel", "Hôtel → Stade Mohammed V", "Hôtel → Gare Casa-Voyageurs"])
-        guest_count = st.number_input("Nombre de voyageurs", min_value=1, max_value=8, value=2)
-        travel_date = st.date_input("Date souhaitée")
-        if st.button("Créer une demande de pré-réservation", type="primary", use_container_width=True):
-            st.success(f"Demande enregistrée pour {hotel} · {travel_date.strftime('%d/%m/%Y')} · {guest_count} voyageur(s). Confirmation partenaire à venir.")
-    with c2:
-        st.markdown('<div class="card-title">Pourquoi devenir partenaire ?</div>', unsafe_allow_html=True)
-        st.markdown("""
-        <div class="card" style="background:#fff">
-        <div class="stop"><b>Un réseau local licencié</b><br><small>Les courses sont confiées aux taxis partenaires.</small></div>
-        <div class="stop"><b>Des clients internationaux</b><br><small>Prix lisibles et parcours disponible en plusieurs langues.</small></div>
-        <div class="stop"><b>Une activité toute l’année</b><br><small>Tourisme, transferts aéroport, hôtels et grands événements.</small></div>
-        </div>
-        """, unsafe_allow_html=True)
-        st.write("")
-        st.markdown("**Modèle envisagé**")
-        st.caption("Petite commission par transaction et services dédiés aux partenaires, comme la pré-réservation. Paramètres commerciaux à définir avec le réseau.")
-    st.markdown("<div class='card'>Cette maquette illustre les parcours. Elle ne traite pas de réservation réelle et n’est pas reliée à un opérateur de paiement.</div>", unsafe_allow_html=True)
+    header("", "Pré-réserver un transfert", "")
+    hotel = st.selectbox("Établissement", ["Hôtel Atlas · Casablanca", "Riad Medina · Casablanca", "Hôtel partenaire · Centre-ville", "Autre partenaire"])
+    transfer = st.selectbox("Trajet", ["Aéroport Mohammed V → Hôtel", "Hôtel → Stade Mohammed V", "Hôtel → Gare Casa-Voyageurs"])
+    guest_count = st.number_input("Nombre de voyageurs", min_value=1, max_value=8, value=2)
+    travel_date = st.date_input("Date")
+    if st.button("Pré-réserver", type="primary", use_container_width=True):
+        st.success(f"Demande simulée · {hotel} · {transfer} · {travel_date.strftime('%d/%m/%Y')} · {guest_count} voyageur(s).")

@@ -26,6 +26,12 @@ st.markdown(
     .stApp, [data-testid="stSidebar"] { background:#fff; color:#111; }
     [data-testid="stSidebar"] { border-right:2px solid var(--line); }
     [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:#111; }
+    [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stSidebarContent"] { background:#fff !important; color:#111 !important; }
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *, label, label * { color:#111 !important; opacity:1 !important; }
+    [data-baseweb="select"] > div, [data-baseweb="popover"], [data-baseweb="menu"] { background:#fff !important; color:#111 !important; }
+    [data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#111 !important; }
+    input, textarea, [data-baseweb="input"] > div { background:#fff !important; color:#111 !important; }
+    [data-testid="stRadio"] label, [data-testid="stCheckbox"] label, [data-testid="stToggle"] label { color:#111 !important; }
     h1,h2,h3 { font-family:Arial,sans-serif !important; letter-spacing:-.025em; color:#111 !important; }
     h1 { font-size:2.5rem !important; }
     .eyebrow { color:#111; text-transform:uppercase; font-size:.78rem; letter-spacing:.12em; font-weight:700; }
@@ -46,7 +52,7 @@ st.markdown(
     div.stButton > button[kind="primary"] { background:#111; color:#fff; border:2px solid #111; border-radius:10px; min-height:3.2rem; font-size:1.05rem; font-weight:700; }
     div.stButton > button { border:2px solid #111; border-radius:10px; color:#111; min-height:2.8rem; font-weight:600; }
     .fine { font-size:.9rem; color:#222; }
-    label, p, span, div { color:inherit; }
+    [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p { color:#111; }
     hr { border-color:#111; }
     [data-testid="stMetricValue"] { color:#111; }
     [data-testid="stAlert"] { background:#fff; color:#111; border:2px solid #111; }
@@ -145,14 +151,13 @@ def haversine_km(a, b):
     return 6371 * 2 * math.asin(math.sqrt(angle))
 
 
-def speak_button(label, text_to_speak, component_key, language_tag="ar-MA"):
+def speak_button(label, text_to_speak, language_tag="ar-MA"):
     """Bouton de lecture vocale via la synthèse vocale intégrée au navigateur."""
     safe_text = json.dumps(text_to_speak, ensure_ascii=False)
     safe_language = json.dumps(language_tag)
     st.components.v1.html(
         f"""<button aria-label="{label}" onclick="const u=new SpeechSynthesisUtterance({safe_text});u.lang={safe_language};u.rate=.9;speechSynthesis.cancel();speechSynthesis.speak(u);" style="width:100%;min-height:64px;background:#111;color:#fff;border:2px solid #111;border-radius:12px;font-size:20px;font-weight:700;cursor:pointer">🔊 {label}</button>""",
         height=74,
-        key=component_key,
     )
 
 
@@ -337,10 +342,10 @@ elif mode == "🚕 Chauffeur":
     left_driver, right_driver = st.columns(2, gap="large")
     with left_driver:
         st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>💰 فلوس اليوم · AUJOURD’HUI</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>640 MAD</div><div style='font-size:1.15rem'>8 courses terminées</div></div>", unsafe_allow_html=True)
-        speak_button("Écouter mes gains", "الربح ديالك اليوم 640 درهم. درتي 8 رحلات.", "speak-driver-earnings")
+        speak_button("Écouter mes gains", "الربح ديالك اليوم 640 درهم. درتي 8 رحلات.")
     with right_driver:
         st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>🧾 الفلوس اللي غادي توصلك · À RECEVOIR</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>0 MAD</div><div style='font-size:1.15rem'>Tout est versé</div></div>", unsafe_allow_html=True)
-        speak_button("Écouter mes versements", "ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.", "speak-driver-payout")
+        speak_button("Écouter mes versements", "ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.")
 
     st.write("")
     st.markdown("## 🎙️ تواصل مع المسافر · INTERPRÈTE")
@@ -379,7 +384,7 @@ elif mode == "🚕 Chauffeur":
         st.markdown(f"<div class='card' dir='rtl' style='font-size:1.35rem'>{html.escape(result['source'])}</div>", unsafe_allow_html=True)
         st.markdown(f"### 🌍 Traduction · {result['language']}")
         st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
-        speak_button("Faire écouter au voyageur", result["translation"], "speak-traveller-translation", result["voice"])
+        speak_button("Faire écouter au voyageur", result["translation"], result["voice"])
     st.markdown("<div class='card' style='font-size:.9rem;margin-top:.5rem'>L’audio est envoyé à un service en ligne pour la transcription, puis le texte à un service de traduction. Évitez les informations personnelles. Traduction automatique : vérifiez le sens avant toute décision importante.</div>", unsafe_allow_html=True)
     st.write("")
     st.markdown("### 🚕 آخر الرحلات · DERNIÈRES COURSES")

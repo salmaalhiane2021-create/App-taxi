@@ -180,11 +180,41 @@ SMALL_TAXI_DEMAND_ZONES = {
     "Grand Stade de Tanger": {"signals": ["Événement"], "reason": "Sorties d’événements, selon le calendrier."},
     "Aéroport Marrakech-Ménara": {"signals": ["Gare", "Événement"], "reason": "Arrivées de voyageurs, selon l’horaire."},
 }
+SMALL_TAXI_DEMAND_ZONES_DARIJA = {
+    "Gare Casa-Voyageurs": ("محطة كازا ڤواياجور", "الناس كيوصلو بالتران وكيمشيو للخدمة."),
+    "Gare Casa-Port": ("محطة كازابور", "كاينين المسافرين والناس راجعين للعشية."),
+    "Aéroport Mohammed V": ("مطار محمد الخامس", "راقب وقت وصول الطيارات."),
+    "Stade Mohammed V": ("ملعب محمد الخامس", "من بعد الماتشات والتظاهرات كيكونو الناس خارجين."),
+    "Place des Nations Unies": ("ساحة الأمم المتحدة", "وسط المدينة وفيها التنقلات."),
+    "Gare Rabat-Agdal": ("محطة الرباط أكدال", "وصول التران والناس ديال الخدمة."),
+    "Grand Stade de Tanger": ("الملعب الكبير ديال طنجة", "من بعد الماتشات والتظاهرات كيخرجو الناس."),
+    "Aéroport Marrakech-Ménara": ("مطار مراكش المنارة", "راقب وقت وصول الطيارات."),
+}
 
 GRAND_TAXI_LINES = [
     "Casablanca ↔ Rabat", "Rabat ↔ Kénitra", "Tanger ↔ Tétouan",
     "Fès ↔ Meknès", "Marrakech ↔ Essaouira", "Autre ligne fixe",
 ]
+GRAND_TAXI_LINES_DARIJA = {
+    "Casablanca ↔ Rabat": "الدار البيضاء ↔ الرباط",
+    "Rabat ↔ Kénitra": "الرباط ↔ القنيطرة",
+    "Tanger ↔ Tétouan": "طنجة ↔ تطوان",
+    "Fès ↔ Meknès": "فاس ↔ مكناس",
+    "Marrakech ↔ Essaouira": "مراكش ↔ الصويرة",
+    "Autre ligne fixe": "خط آخر",
+}
+TRAVELLER_LANGUAGES_DARIJA = {
+    "Français": "الفرنسية", "English · Anglais": "الإنجليزية",
+    "Español · Espagnol": "الإسبانية", "Deutsch · Allemand": "الألمانية",
+    "Italiano · Italien": "الإيطالية", "Português · Portugais": "البرتغالية",
+    "Nederlands · Néerlandais": "الهولندية", "Türkçe · Turc": "التركية",
+    "Русский · Russe": "الروسية", "中文 · Chinois": "الصينية",
+    "日本語 · Japonais": "اليابانية", "한국어 · Coréen": "الكورية",
+    "हिन्दी · Hindi": "الهندية", "اردو · Ourdou": "الأردية",
+    "العربية · Arabe": "العربية", "Polski · Polonais": "البولندية",
+    "Svenska · Suédois": "السويدية", "Bahasa Indonesia · Indonésien": "الإندونيسية",
+    "Українська · Ukrainien": "الأوكرانية", "বাংলা · Bengali": "البنغالية",
+}
 
 DRIVER_EXPENSES = {
     "fuel_diesel": "Gasoil · مازوط",
@@ -869,20 +899,21 @@ with st.sidebar:
             st.session_state.pop("driver_course_confirmed", None)
             st.rerun()
     st.divider()
+    sidebar_darija = st.session_state.get("driver_interface_language", "Français") == "Darija"
     mode = st.radio(
         "Choisir l’espace",
         ["🧳 Voyageur", "🚕 Chauffeur", "🧾 Propriétaire", "🏨 Partenaires"],
         label_visibility="collapsed",
         key="app_mode",
         format_func=lambda item: {
-            "🧳 Voyageur": "🧳 Voyageur · المسافر",
-            "🚕 Chauffeur": "🚕 Chauffeur · السائق",
-            "🧾 Propriétaire": "🧾 Propriétaire · مول الطوموبيل",
-            "🏨 Partenaires": "🏨 Partenaires · الشركاء",
+            "🧳 Voyageur": "🧳 المسافر" if sidebar_darija else "🧳 Voyageur",
+            "🚕 Chauffeur": "🚕 السائق" if sidebar_darija else "🚕 Chauffeur",
+            "🧾 Propriétaire": "🧾 مول الطوموبيل" if sidebar_darija else "🧾 Propriétaire",
+            "🏨 Partenaires": "🏨 الشركاء" if sidebar_darija else "🏨 Partenaires",
         }[item],
     )
     if mode == "🚕 Chauffeur":
-        st.toggle("🌙 الوضع الليلي · Mode nuit", key="driver_night_mode")
+        st.toggle("🌙 الوضع الليلي" if sidebar_darija else "🌙 Mode nuit", key="driver_night_mode")
 
 
 if mode == "🧳 Voyageur":
@@ -1107,7 +1138,11 @@ elif mode == "🚕 Chauffeur":
                 st.session_state.driver_finance_unavailable = False
 
     header("", t("Espace chauffeur", "فضاء السائق"), "")
-    driver_language = st.selectbox("Langue · اللغة", ["Français", "Darija"], key="driver_interface_language")
+    driver_language = st.selectbox(
+        t("Langue de l’interface", "لغة الواجهة"), ["Français", "Darija"],
+        format_func=lambda value: "الدارجة" if is_darija and value == "Darija" else value,
+        key="driver_interface_language",
+    )
     is_darija = driver_language == "Darija"
     t = lambda french, darija: darija if is_darija else french
     available = st.toggle(t("Disponible", "متاح"), value=True, key="driver_available")
@@ -1143,9 +1178,13 @@ elif mode == "🚕 Chauffeur":
             ]
             if recommended_zones:
                 for zone, details in recommended_zones[:4]:
+                    zone_name, zone_reason = (
+                        SMALL_TAXI_DEMAND_ZONES_DARIJA.get(zone, (zone, details["reason"]))
+                        if is_darija else (zone, details["reason"])
+                    )
                     st.markdown(
-                        f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone)}</b><br>"
-                        f"{html.escape(details['reason'])}</div>",
+                        f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone_name)}</b><br>"
+                        f"{html.escape(zone_reason)}</div>",
                         unsafe_allow_html=True,
                     )
             else:
@@ -1154,11 +1193,12 @@ elif mode == "🚕 Chauffeur":
             st.info(t("Choisissez un repère autour de vous.", "اختار شنو كاين حدّاك."))
     else:
         st.markdown(f"## 🚕 {t('Ligne et places', 'الخط والبلايص')}")
+        grand_line_label = lambda value: GRAND_TAXI_LINES_DARIJA[value] if is_darija else value
         line_col, departure_col = st.columns(2)
         with line_col:
-            grand_line = st.selectbox(t("Ligne", "الخط"), GRAND_TAXI_LINES, key="grand_taxi_line")
+            grand_line = st.selectbox(t("Ligne", "الخط"), GRAND_TAXI_LINES, format_func=grand_line_label, key="grand_taxi_line")
             if grand_line == "Autre ligne fixe":
-                grand_line = st.text_input(t("Nom de la ligne", "سمية الخط"), key="grand_taxi_custom_line").strip() or "Ligne à préciser"
+                grand_line = st.text_input(t("Nom de la ligne", "سمية الخط"), key="grand_taxi_custom_line").strip() or t("Ligne à préciser", "خط للتحديد")
         with departure_col:
             grand_departure = st.time_input(
                 t("Départ", "وقت الخروج"),
@@ -1193,9 +1233,9 @@ elif mode == "🚕 Chauffeur":
             with st.expander(t("Départs enregistrés", "الخروجات المسجلة")):
                 for record in st.session_state.driver_grand_departures[-5:]:
                     st.markdown(
-                        f"**{html.escape(record['line'])} · {record['departure']}** — "
-                        f"{record['available_seats']}/{record['capacity']} place(s) libres · "
-                        f"{money(record['fare_per_passenger'])} par passager"
+                        f"**{html.escape(grand_line_label(record['line']))} · {record['departure']}** — "
+                        f"{record['available_seats']}/{record['capacity']} {t('places libres', 'بلاصة خاوية')} · "
+                        f"{money(record['fare_per_passenger'])} {t('par personne', 'لكل راكب')}"
                     )
         st.caption(t("Confirmez le départ et le prix avant de partir.", "تأكد من وقت الخروج والثمن قبل ما تمشي."))
 
@@ -1413,9 +1453,9 @@ elif mode == "🚕 Chauffeur":
                     save_driver_entry_cloud(entry)
                     entry["saved"] = True
             except (requests.RequestException, RuntimeError):
-                st.warning("Certaines saisies restent en attente. Elles sont conservées; réessayez quand le réseau revient.")
+                st.warning(t("Réseau indisponible. Réessayez plus tard.", "الريزو مقطوع. عاود من بعد."))
             else:
-                st.success("Toutes les saisies sont sauvegardées.")
+                st.success(t("Les saisies sont enregistrées.", "التسجيلات تسجلو."))
     if st.session_state.get("driver_destination"):
         st.markdown(
             f"<div class='card' style='font-size:1.25rem'>📍 {t('Destination reconnue', 'الوجهة اللي تسمعات')} : "
@@ -1433,12 +1473,18 @@ elif mode == "🚕 Chauffeur":
         if st.session_state.get("driver_course_confirmed"):
             st.success(t("Course démarrée.", "الكورسة بدات."))
     if st.session_state.driver_voice_entries:
+        voice_kind_label = lambda kind: (
+            t("Destination", "الوجهة") if kind.startswith("📍")
+            else t("Course", "كورسة") if kind.startswith("🚕")
+            else t("Dépense", "مصروف") if kind.startswith("💸")
+            else kind
+        )
         with st.expander(f"📋 {t('Historique vocal', 'التسجيلات')} · {len(st.session_state.driver_voice_entries)}"):
             for voice_entry in reversed(st.session_state.driver_voice_entries[-5:]):
                 save_state = t("Enregistrée", "تسجلات") if voice_entry.get("saved") else t("À synchroniser", "خاصها تترفع")
                 st.markdown(
                     f"<div class='card' style='font-size:1rem;margin-bottom:.5rem'>"
-                    f"{html.escape(voice_entry['kind'])} · {voice_entry['time']} · {save_state}<br>"
+                    f"{html.escape(voice_kind_label(voice_entry['kind']))} · {voice_entry['time']} · {save_state}<br>"
                     f"{html.escape(voice_entry['text'])}</div>",
                     unsafe_allow_html=True,
                 )
@@ -1446,7 +1492,11 @@ elif mode == "🚕 Chauffeur":
     st.write("")
     st.markdown(f"## 🌍 {t('Traduire pour le passager', 'ترجم للراكب')}")
     with st.form("driver_interpreter_form"):
-        traveller_language = st.selectbox(t("Langue du passager", "لغة الراكب"), list(TRAVELLER_LANGUAGES.keys()), key="traveller_language")
+        traveller_language = st.selectbox(
+            t("Langue du passager", "لغة الراكب"), list(TRAVELLER_LANGUAGES.keys()),
+            format_func=lambda value: TRAVELLER_LANGUAGES_DARIJA[value] if is_darija else value,
+            key="traveller_language",
+        )
         audio_clip = st.audio_input(t("🎙️ Appuyez et dites une phrase en darija", "🎙️ ضغط وهضر بالدارجة"), sample_rate=16000, key="driver_darija_audio")
         translate_now = st.form_submit_button(t("Traduire", "ترجم"), type="primary", use_container_width=True)
 
@@ -1455,7 +1505,7 @@ elif mode == "🚕 Chauffeur":
         if audio_clip is None:
             st.warning(t("Enregistrez d’abord une phrase.", "سجل شي جملة اللول."))
         else:
-            with st.spinner("Écoute et traduction en cours…"):
+            with st.spinner(t("Écoute et traduction…", "كنسمع ونترجم…")):
                 try:
                     spoken_darija = transcribe_darija_audio(audio_clip)
                     target_code, target_voice = TRAVELLER_LANGUAGES[traveller_language]

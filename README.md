@@ -40,7 +40,7 @@ Enregistrez aussi l’adresse de redirection affichée ci-dessus dans la configu
 
 ## Parcours disponibles
 
-- **Voyageur** : choix des villes et points de départ/arrivée, estimation en MAD et 27 autres devises, moyen de paiement, carte, reçu téléchargeable et avis chauffeur avec note sur cinq étoiles et commentaire.
+- **Voyageur** : choix des villes, points de départ/arrivée, petit ou grand taxi et nombre de voyageurs; compteur estimatif selon la distance et le type de taxi; moyen de paiement, carte, reçu téléchargeable et avis chauffeur avec note sur cinq étoiles et commentaire.
 - **Chauffeur** : disponibilité, gains et versements en gros caractères, courses récentes et lecture audio en darija via la synthèse vocale du navigateur. L’interprète enregistre une phrase en darija, la transcrit, la traduit dans la langue choisie et lit le résultat au voyageur.
 - **Partenaires** : demande de pré-réservation d’un transfert hôtel, aéroport, gare ou stade.
 

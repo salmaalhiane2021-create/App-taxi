@@ -370,7 +370,7 @@ with st.sidebar:
 
 
 if mode == "🧳 Voyageur":
-    header("", "Réserver un taxi", "Choisissez le départ, l’arrivée et la devise.")
+    header("", "Réserver un taxi", "Choisissez le trajet, le véhicule et le nombre de voyageurs.")
 
     st.write("")
     left, right = st.columns([1.12, .88], gap="large")
@@ -403,10 +403,24 @@ if mode == "🧳 Voyageur":
             dropoff_point = st.selectbox("🏁 Point d’arrivée", points_for_city(destination["name"]), key="dropoff_point")
             if dropoff_point == "Autre point":
                 dropoff_point = st.text_input("Précisez le lieu d’arrivée", key="dropoff_custom").strip() or "Lieu à préciser"
+        taxi_col, passenger_col = st.columns(2)
+        with taxi_col:
+            taxi_type = st.selectbox("🚕 Type de taxi", ["Petit taxi", "Grand taxi"], key="taxi_type")
+        passenger_limit = 3 if taxi_type == "Petit taxi" else 6
+        with passenger_col:
+            passenger_count = st.number_input(
+                "👥 Nombre de voyageurs",
+                min_value=1,
+                max_value=passenger_limit,
+                value=1,
+                step=1,
+                key=f"passenger_count_{taxi_type}",
+            )
         route = f"{origin['name']} → {destination['name']}"
         distance_km = haversine_km(origin, destination) * 1.25
         distance_km = max(3, distance_km)
-        fare_mad = round(25 + distance_km * 7)
+        base_fare, rate_per_km = (12, 5.5) if taxi_type == "Petit taxi" else (25, 7)
+        fare_mad = round(base_fare + distance_km * rate_per_km)
         minutes = max(10, round(distance_km * 2.5))
         currencies = list(RATES.keys())
         c1, c2 = st.columns([1, 1])
@@ -415,10 +429,17 @@ if mode == "🧳 Voyageur":
         with c2:
             payment = st.selectbox("Moyen de paiement", ["Carte bancaire", "Apple Pay / Google Pay", "Portefeuille mobile"])
         fx_fare = fare_mad / RATES[currency]
-        st.markdown(f'<div style="margin:.8rem 0 .15rem;color:#222">Prix estimatif</div><div class="fare">{money(fx_fare, currency)}</div><div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min · taux indicatif</div>', unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="card" style="margin:.8rem 0">'
+            f'<div class="metric-label">🚕 Compteur estimatif · {taxi_type}</div>'
+            f'<div class="fare">{money(fx_fare, currency)}</div>'
+            f'<div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min</div>'
+            f'<div class="fine">{passenger_count} voyageur(s)</div></div>',
+            unsafe_allow_html=True,
+        )
         if city_source_note:
             st.caption(city_source_note)
-        st.caption("Tarif à confirmer avec le chauffeur.")
+        st.caption("Compteur simulé selon le trajet et le type de taxi. Le tarif réel est à confirmer avec le chauffeur; les places affichées sont indicatives.")
         st.write("")
         if st.button("Réserver ce taxi", type="primary", use_container_width=True):
             now = datetime.now().astimezone()
@@ -427,6 +448,8 @@ if mode == "🧳 Voyageur":
                 "route": route,
                 "pickup_point": pickup_point,
                 "dropoff_point": dropoff_point,
+                "taxi_type": taxi_type,
+                "passenger_count": passenger_count,
                 "fare_mad": fare_mad,
                 "fare_display": money(fx_fare, currency),
                 "currency": currency,
@@ -457,6 +480,7 @@ if mode == "🧳 Voyageur":
                 f"<div class='receipt'><span class='pill'>Simulation · {receipt['id']}</span>"
                 f"<div style='margin:1rem 0 .25rem;font-weight:700;font-size:1.15rem'>{html.escape(receipt['route'])}</div>"
                 f"<div class='fine'>Départ : {html.escape(receipt.get('pickup_point', ''))}<br>Arrivée : {html.escape(receipt.get('dropoff_point', ''))}</div>"
+                f"<div class='fine'>{html.escape(receipt.get('taxi_type', 'Taxi'))} · {receipt.get('passenger_count', 1)} voyageur(s)</div>"
                 f"<div class='fine'>{receipt['time']}</div><hr>"
                 f"<div style='display:flex;justify-content:space-between'><span>Prix estimatif</span><b>{receipt['fare_display']}</b></div>"
                 f"<div style='display:flex;justify-content:space-between;margin-top:.45rem'><span>Paiement choisi</span><b>{receipt['payment']}</b></div>"
@@ -468,6 +492,7 @@ if mode == "🧳 Voyageur":
                 f"TAXIYA — Reçu de démonstration\nRéférence : {receipt['id']}\n"
                 f"Trajet : {receipt['route']}\nDate : {receipt['time']}\n"
                 f"Départ : {receipt.get('pickup_point', '')}\nArrivée : {receipt.get('dropoff_point', '')}\n"
+                f"Taxi : {receipt.get('taxi_type', 'Taxi')}\nVoyageurs : {receipt.get('passenger_count', 1)}\n"
                 f"Payé : {receipt['fare_display']} ({receipt['currency']})\n"
                 f"Montant chauffeur : {money(receipt['fare_mad'])}\nPaiement : {receipt['payment']}\n"
             )

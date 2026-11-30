@@ -3,7 +3,7 @@ import math
 import html
 import io
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pandas as pd
 import requests
@@ -158,6 +158,22 @@ CITY_PICKUP_POINTS = {
     "Marrakech": ["Gare de Marrakech", "Aéroport Marrakech-Ménara", "Grand Stade de Marrakech"],
     "Fès": ["Gare de Fès", "Aéroport Fès-Saïss", "Complexe sportif de Fès"],
 }
+
+SMALL_TAXI_DEMAND_ZONES = {
+    "Gare Casa-Voyageurs": {"signals": ["Gare", "Heure de pointe matin"], "reason": "Arrivées de trains et départs domicile-travail."},
+    "Gare Casa-Port": {"signals": ["Gare", "Heure de pointe soir"], "reason": "Correspondances et retours du soir."},
+    "Aéroport Mohammed V": {"signals": ["Gare", "Événement"], "reason": "Arrivées de voyageurs, selon l’horaire."},
+    "Stade Mohammed V": {"signals": ["Événement", "Heure de pointe soir"], "reason": "Sorties de match et événements."},
+    "Place des Nations Unies": {"signals": ["Heure de pointe soir", "Pluie"], "reason": "Centre-ville et correspondances."},
+    "Gare Rabat-Agdal": {"signals": ["Gare", "Heure de pointe matin"], "reason": "Arrivées de trains et trajets domicile-travail."},
+    "Grand Stade de Tanger": {"signals": ["Événement"], "reason": "Sorties d’événements, selon le calendrier."},
+    "Aéroport Marrakech-Ménara": {"signals": ["Gare", "Événement"], "reason": "Arrivées de voyageurs, selon l’horaire."},
+}
+
+GRAND_TAXI_LINES = [
+    "Casablanca ↔ Rabat", "Rabat ↔ Kénitra", "Tanger ↔ Tétouan",
+    "Fès ↔ Meknès", "Marrakech ↔ Essaouira", "Autre ligne fixe",
+]
 
 
 def points_for_city(city_name):
@@ -340,6 +356,79 @@ def load_driver_entries_cloud(user_id):
     ]
 
 
+def save_owner_record_cloud(record):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    payload = {
+        "id": record["id"],
+        "user_id": record["user_id"],
+        "record_type": record["record_type"],
+        "payload": record["payload"],
+        "created_at": record["created_at"],
+    }
+    response = requests.post(
+        f"{project_url}/rest/v1/owner_records",
+        params={"on_conflict": "id"},
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        },
+        json=payload,
+        timeout=8,
+    )
+    response.raise_for_status()
+
+
+def load_owner_records_cloud(user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.get(
+        f"{project_url}/rest/v1/owner_records",
+        params={
+            "select": "id,user_id,record_type,payload,created_at",
+            "user_id": f"eq.{user_id}",
+            "order": "created_at.desc",
+            "limit": "200",
+        },
+        headers={"apikey": secret_key},
+        timeout=8,
+    )
+    response.raise_for_status()
+    return [
+        {**row, "saved": True}
+        for row in reversed(response.json())
+    ]
+
+
+def record_owner_action(record_type, payload, record_id=None):
+    record = {
+        "id": record_id or uuid.uuid4().hex,
+        "user_id": st.session_state.get("active_user_id", ""),
+        "record_type": record_type,
+        "payload": payload,
+        "created_at": datetime.now().astimezone().isoformat(),
+        "saved": False,
+    }
+    existing_index = next(
+        (index for index, current in enumerate(st.session_state.owner_records) if current["id"] == record["id"]),
+        None,
+    )
+    if existing_index is None:
+        st.session_state.owner_records.append(record)
+    else:
+        st.session_state.owner_records[existing_index] = record
+
+    if supabase_storage_configured() and st.session_state.get("is_real_user", False):
+        try:
+            save_owner_record_cloud(record)
+            record["saved"] = True
+            return "saved"
+        except requests.RequestException:
+            return "pending"
+    return "session_only"
+
+
 class TranslationUnavailable(Exception):
     pass
 
@@ -518,6 +607,10 @@ if "reviews" not in st.session_state:
     st.session_state.reviews = []
 if "driver_voice_entries" not in st.session_state:
     st.session_state.driver_voice_entries = []
+if "owner_records" not in st.session_state:
+    st.session_state.owner_records = []
+if "driver_grand_departures" not in st.session_state:
+    st.session_state.driver_grand_departures = []
 st.session_state.setdefault("driver_night_mode", True)
 
 
@@ -620,16 +713,20 @@ with st.sidebar:
             st.session_state.pop("verified_phone", None)
             st.session_state.pop("active_user_id", None)
             st.session_state.driver_voice_entries = []
+            st.session_state.owner_records = []
+            st.session_state.driver_grand_departures = []
             st.session_state.driver_pending_audio = None
             st.session_state.driver_pending_kind = None
             st.session_state.driver_history_loaded = False
             st.session_state.driver_history_attempted = False
+            st.session_state.owner_history_loaded = False
+            st.session_state.owner_history_attempted = False
             st.session_state.pop("driver_destination", None)
             st.rerun()
     st.divider()
     mode = st.radio(
         "Choisir l’espace",
-        ["🧳 Voyageur", "🚕 Chauffeur", "🏨 Partenaires"],
+        ["🧳 Voyageur", "🚕 Chauffeur", "🧾 Propriétaire", "🏨 Partenaires"],
         label_visibility="collapsed",
         key="app_mode",
     )
@@ -818,6 +915,103 @@ elif mode == "🚕 Chauffeur":
     header("", "لوحة السائق · Chauffeur", "تكلم بدل ما تكتب · Parlez au lieu d’écrire.")
     available = st.toggle("🟢 أنا متاح · Disponible pour une course", value=True, key="driver_available")
     st.markdown(f"### {'✅ متاح · Disponible' if available else '⏸️ مرتاح · En pause'}")
+    driver_vehicle_type = st.radio(
+        "Type de taxi · نوع الطاكسي",
+        ["Petit taxi", "Grand taxi"],
+        horizontal=True,
+        key="driver_vehicle_type",
+    )
+
+    if driver_vehicle_type == "Petit taxi":
+        st.markdown("## 📍 Zones porteuses · نقص من الدوران خاوي")
+        demand_signals = st.multiselect(
+            "Qu’est-ce qui se passe autour de vous ?",
+            ["Heure de pointe matin", "Heure de pointe soir", "Pluie", "Gare", "Événement"],
+            default=["Heure de pointe matin", "Gare"],
+            key="small_taxi_demand_signals",
+        )
+        if demand_signals:
+            recommended_zones = [
+                (zone, details)
+                for zone, details in SMALL_TAXI_DEMAND_ZONES.items()
+                if set(details["signals"]).intersection(demand_signals)
+            ]
+            if recommended_zones:
+                for zone, details in recommended_zones[:4]:
+                    st.markdown(
+                        f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone)}</b><br>"
+                        f"{html.escape(details['reason'])}</div>",
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.info("Aucun repère connu pour ce choix. Restez près d’une gare ou d’un point de prise en charge officiel.")
+        else:
+            st.info("Choisissez une situation pour afficher les zones à surveiller.")
+        st.caption("Repères indicatifs basés sur les lieux choisis, sans données météo ni événements en temps réel.")
+
+        st.markdown("## 💰 حاسب الصافي · Calcul rapide du gain net")
+        calc_cols = st.columns(4)
+        with calc_cols[0]:
+            gross_daily = st.number_input("Recette brute (MAD)", min_value=0.0, step=50.0, key="small_gross_daily")
+        with calc_cols[1]:
+            fuel_daily = st.number_input("Carburant (MAD)", min_value=0.0, step=10.0, key="small_fuel_daily")
+        with calc_cols[2]:
+            upkeep_daily = st.number_input("Réserve entretien (MAD)", min_value=0.0, step=10.0, key="small_upkeep_daily")
+        with calc_cols[3]:
+            empty_km_daily = st.number_input("Dawran khawi (km)", min_value=0.0, step=1.0, key="small_empty_km")
+        other_daily = st.number_input("Autres frais (MAD)", min_value=0.0, step=10.0, key="small_other_daily")
+        net_daily = gross_daily - fuel_daily - upkeep_daily - other_daily
+        net_col, empty_col = st.columns(2)
+        net_col.metric("Gain net estimé اليوم · Net estimé", money(net_daily))
+        empty_col.metric("Kilomètres à vide · Dawran khawi", f"{empty_km_daily:.0f} km")
+        if net_daily < 0:
+            st.warning("Les dépenses dépassent la recette saisie.")
+    else:
+        st.markdown("## 🚕 Grand taxi · البلايص والخطوط")
+        line_col, departure_col = st.columns(2)
+        with line_col:
+            grand_line = st.selectbox("Ligne fixe", GRAND_TAXI_LINES, key="grand_taxi_line")
+            if grand_line == "Autre ligne fixe":
+                grand_line = st.text_input("Nom de la ligne", key="grand_taxi_custom_line").strip() or "Ligne à préciser"
+        with departure_col:
+            grand_departure = st.time_input(
+                "Heure de départ",
+                value=datetime.now().time().replace(second=0, microsecond=0),
+                key="grand_taxi_departure_time",
+            )
+        capacity_col, seats_col, fare_col = st.columns(3)
+        with capacity_col:
+            vehicle_capacity = st.number_input("Places du véhicule", min_value=1, max_value=8, value=6, step=1, key="grand_taxi_capacity")
+        with seats_col:
+            if st.session_state.get("grand_taxi_available_seats", 6) > int(vehicle_capacity):
+                st.session_state.grand_taxi_available_seats = int(vehicle_capacity)
+            available_seats = st.number_input("Places libres · blassa", min_value=0, max_value=int(vehicle_capacity), value=min(6, int(vehicle_capacity)), step=1, key="grand_taxi_available_seats")
+        with fare_col:
+            fare_per_passenger = st.number_input("Tarif par passager (MAD)", min_value=0.0, step=5.0, key="grand_taxi_fare_per_passenger")
+        open_seat_revenue = available_seats * fare_per_passenger
+        st.metric("Recette potentielle des places libres", money(open_seat_revenue))
+        if st.button("Mettre à jour les places", key="update_grand_taxi_departure", type="primary", use_container_width=True):
+            departure_record = {
+                "line": grand_line,
+                "departure": grand_departure.strftime("%H:%M"),
+                "capacity": int(vehicle_capacity),
+                "available_seats": int(available_seats),
+                "fare_per_passenger": float(fare_per_passenger),
+            }
+            st.session_state.driver_grand_departures = [
+                record for record in st.session_state.driver_grand_departures
+                if not (record["line"] == grand_line and record["departure"] == departure_record["departure"])
+            ] + [departure_record]
+            st.success("Départ mis à jour · départ et places conservés dans cette session.")
+        if st.session_state.driver_grand_departures:
+            with st.expander("Départs enregistrés"):
+                for record in st.session_state.driver_grand_departures[-5:]:
+                    st.markdown(
+                        f"**{html.escape(record['line'])} · {record['departure']}** — "
+                        f"{record['available_seats']}/{record['capacity']} place(s) libres · "
+                        f"{money(record['fare_per_passenger'])} par passager"
+                    )
+        st.caption("Les lignes et tarifs sont à confirmer localement. La capacité dépend du véhicule; aucune place n’est publiée en direct aux voyageurs.")
 
     st.markdown("## 🎙️ قول شنو بغيتي · Dicter une commande")
     voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
@@ -987,7 +1181,7 @@ elif mode == "🚕 Chauffeur":
                     st.warning(str(error))
     st.caption("L’audio et le texte sont traités par des services en ligne. N’enregistrez pas d’informations personnelles.")
 
-else:
+elif mode == "🏨 Partenaires":
     header("", "Pré-réserver un transfert", "")
     hotel = st.selectbox("Établissement", ["Hôtel Atlas · Casablanca", "Riad Medina · Casablanca", "Hôtel partenaire · Centre-ville", "Autre partenaire"])
     transfer = st.selectbox("Trajet", ["Aéroport Mohammed V → Hôtel", "Hôtel → Stade Mohammed V", "Hôtel → Gare Casa-Voyageurs"])
@@ -995,3 +1189,158 @@ else:
     travel_date = st.date_input("Date")
     if st.button("Pré-réserver", type="primary", use_container_width=True):
         st.success(f"Demande simulée · {hotel} · {transfer} · {travel_date.strftime('%d/%m/%Y')} · {guest_count} voyageur(s).")
+
+else:
+    if is_real_user and supabase_storage_configured() and not st.session_state.get("owner_history_loaded"):
+        if not st.session_state.get("owner_history_attempted"):
+            st.session_state.owner_history_attempted = True
+            try:
+                owner_cloud_records = load_owner_records_cloud(st.session_state.active_user_id)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                st.session_state.owner_history_unavailable = True
+            else:
+                known_ids = {record["id"] for record in st.session_state.owner_records}
+                st.session_state.owner_records = [
+                    record for record in owner_cloud_records if record["id"] not in known_ids
+                ] + st.session_state.owner_records
+                st.session_state.owner_history_loaded = True
+                st.session_state.owner_history_unavailable = False
+        if st.session_state.get("owner_history_unavailable"):
+            st.warning("Les données propriétaire n’ont pas pu être chargées. Réessayez quand le réseau revient.")
+            if st.button("Recharger les données", key="retry_owner_history"):
+                st.session_state.owner_history_attempted = False
+                st.rerun()
+
+    header("", "Espace propriétaire · مول الطوموبيل", "Recettes, entretien et suivi par chauffeur.")
+    owner_notice = st.session_state.pop("owner_action_notice", None)
+    if owner_notice:
+        notice_type, notice_text = owner_notice
+        getattr(st, notice_type)(notice_text)
+    today = datetime.now().date()
+    daily_col, maintenance_col, driver_col = st.columns(3)
+    today_receipts = [
+        record for record in st.session_state.owner_records
+        if record.get("record_type") == "driver_daily"
+        and record.get("payload", {}).get("date") == today.isoformat()
+    ]
+    daily_total = sum(float(record["payload"].get("amount", 0)) for record in today_receipts)
+    maintenance_due = []
+    for record in st.session_state.owner_records:
+        payload = record.get("payload", {})
+        if record.get("record_type") != "maintenance" or not payload.get("next_due"):
+            continue
+        try:
+            due_date = datetime.strptime(payload["next_due"], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        if due_date <= today + timedelta(days=30):
+            maintenance_due.append((due_date, payload))
+    daily_col.metric("Recette du jour", money(daily_total))
+    maintenance_col.metric("Entretiens à surveiller", len(maintenance_due))
+    driver_col.metric("Chauffeurs suivis", len({record["payload"].get("driver", "") for record in today_receipts}))
+
+    driver_panel, maintenance_panel = st.columns(2, gap="large")
+    with driver_panel:
+        st.markdown("## 👥 Recette par chauffeur")
+        with st.form("owner_driver_daily_form"):
+            owner_driver_name = st.text_input("Nom du chauffeur")
+            owner_vehicle = st.text_input("Véhicule / matricule")
+            owner_driver_amount = st.number_input("Recette du jour (MAD)", min_value=0.0, step=50.0)
+            owner_driver_rides = st.number_input("Courses du jour", min_value=0, step=1)
+            save_driver_daily = st.form_submit_button("Enregistrer la recette", type="primary", use_container_width=True)
+        if save_driver_daily:
+            if not owner_driver_name.strip():
+                st.warning("Ajoutez le nom du chauffeur.")
+            else:
+                driver_name = owner_driver_name.strip()
+                owner_record_id = uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"{st.session_state.active_user_id}:{today.isoformat()}:{driver_name.casefold()}:{owner_vehicle.strip().casefold()}",
+                ).hex
+                save_status = record_owner_action(
+                    "driver_daily",
+                    {
+                        "date": today.isoformat(),
+                        "driver": driver_name,
+                        "vehicle": owner_vehicle.strip(),
+                        "amount": float(owner_driver_amount),
+                        "rides": int(owner_driver_rides),
+                    },
+                    record_id=owner_record_id,
+                )
+                if save_status == "saved":
+                    st.session_state.owner_action_notice = ("success", "Recette enregistrée dans le suivi sécurisé.")
+                elif save_status == "pending":
+                    st.session_state.owner_action_notice = ("warning", "Réseau indisponible : la recette reste en attente de synchronisation.")
+                else:
+                    st.session_state.owner_action_notice = ("info", "Recette conservée dans cette session. Configurez Supabase pour la garder après déconnexion.")
+                st.rerun()
+
+        if today_receipts:
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "Chauffeur": record["payload"].get("driver", ""),
+                        "Véhicule": record["payload"].get("vehicle", ""),
+                        "Courses": record["payload"].get("rides", 0),
+                        "Recette MAD": record["payload"].get("amount", 0),
+                        "Sauvegarde": "Cloud" if record.get("saved") else "En attente",
+                    }
+                    for record in today_receipts
+                ]),
+                hide_index=True,
+                use_container_width=True,
+            )
+
+    with maintenance_panel:
+        st.markdown("## 🛠️ Entretien")
+        with st.form("owner_maintenance_form"):
+            maintenance_vehicle = st.text_input("Véhicule / matricule", key="owner_maintenance_vehicle")
+            maintenance_type = st.selectbox("Intervention", ["Vidange", "Pneus", "Visite technique", "Autre"])
+            maintenance_last_date = st.date_input("Dernière intervention", value=today, key="owner_maintenance_last_date")
+            maintenance_next_due = st.date_input("Prochaine échéance", value=today + timedelta(days=30), key="owner_maintenance_next_date")
+            maintenance_cost = st.number_input("Coût (MAD)", min_value=0.0, step=50.0, key="owner_maintenance_cost")
+            save_maintenance = st.form_submit_button("Enregistrer l’entretien", type="primary", use_container_width=True)
+        if save_maintenance:
+            status = record_owner_action(
+                "maintenance",
+                {
+                    "vehicle": maintenance_vehicle.strip(),
+                    "maintenance": maintenance_type,
+                    "last_date": maintenance_last_date.isoformat(),
+                    "next_due": maintenance_next_due.isoformat(),
+                    "cost": float(maintenance_cost),
+                },
+            )
+            if status == "saved":
+                st.session_state.owner_action_notice = ("success", "Entretien enregistré.")
+            elif status == "pending":
+                st.session_state.owner_action_notice = ("warning", "Réseau indisponible : l’entretien reste en attente de synchronisation.")
+            else:
+                st.session_state.owner_action_notice = ("info", "Entretien conservé dans cette session. Configurez Supabase pour le garder après déconnexion.")
+            st.rerun()
+
+        if maintenance_due:
+            st.markdown("### Échéances proches")
+            for due_date, payload in sorted(maintenance_due, key=lambda item: item[0])[:5]:
+                st.markdown(
+                    f"- **{html.escape(payload.get('maintenance', 'Entretien'))}** · "
+                    f"{html.escape(payload.get('vehicle') or 'Véhicule à préciser')} · "
+                    f"{due_date.strftime('%d/%m/%Y')}"
+                )
+        elif any(record.get("record_type") == "maintenance" for record in st.session_state.owner_records):
+            st.success("Aucune échéance dans les 30 prochains jours.")
+
+    unsaved_owner_records = [record for record in st.session_state.owner_records if not record.get("saved")]
+    if unsaved_owner_records and supabase_storage_configured():
+        if st.button(f"☁️ Synchroniser {len(unsaved_owner_records)} donnée(s)", key="sync_owner_records", type="primary"):
+            try:
+                for record in unsaved_owner_records:
+                    save_owner_record_cloud(record)
+                    record["saved"] = True
+            except requests.RequestException:
+                st.warning("Certaines données restent en attente. Réessayez quand le réseau revient.")
+            else:
+                st.success("Les données propriétaire sont sauvegardées.")
+    if not supabase_storage_configured():
+        st.caption("Les données restent dans cette session sans Supabase configuré.")

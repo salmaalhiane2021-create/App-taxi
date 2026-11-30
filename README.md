@@ -53,7 +53,7 @@ Le chauffeur saisit son numéro au format international (un numéro marocain com
 
 ### Sauvegarde des courses et dépenses
 
-Les enregistrements vocaux reçus par l’application restent en attente dans la session si la transcription ou la sauvegarde cloud échoue. Pour une conservation sécurisée après la fin de session, créez une table Supabase avec le script [`supabase_driver_entries.sql`](supabase_driver_entries.sql), puis configurez côté serveur :
+Les enregistrements vocaux reçus par l’application restent en attente dans la session si la transcription ou la sauvegarde cloud échoue. Pour une conservation sécurisée après la fin de session des courses, dépenses et données propriétaire, créez les tables Supabase avec le script [`supabase_driver_entries.sql`](supabase_driver_entries.sql), puis configurez côté serveur :
 
 ```toml
 [supabase]
@@ -66,12 +66,13 @@ La clé secrète Supabase doit rester dans les **Secrets** Streamlit; l’applic
 ## Parcours disponibles
 
 - **Voyageur** : choix des villes, points de départ/arrivée, petit ou grand taxi et nombre de voyageurs; compteur estimatif selon la distance et le type de taxi; moyen de paiement, carte, reçu téléchargeable et avis chauffeur avec note sur cinq étoiles et commentaire.
-- **Chauffeur** : interface français/darija, mode nuit, commandes principales agrandies, gains et versements en gros caractères; dictée vocale d’une destination, d’une course ou d’une dépense; traduction audio en direct pour le voyageur.
+- **Chauffeur** : interface français/darija, mode nuit, commandes principales agrandies; pour les petits taxis, repères de zones et calcul du net quotidien; pour les grands taxis, places libres par ligne, heure de départ et tarif par passager; dictée vocale et traduction audio.
+- **Propriétaire** : espace séparé pour les recettes du jour par chauffeur, les véhicules et les échéances d’entretien.
 - **Partenaires** : demande de pré-réservation d’un transfert hôtel, aéroport, gare ou stade.
 
 ## Limites de la maquette
 
-Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures; les traductions réussies sont mises en cache 30 minutes et les audios générés une heure pour éviter les appels répétés. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les points nommés sont des repères indicatifs; les coordonnées de la carte désignent le centre approximatif des communes et ne remplacent pas une adresse précise. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Les avis restent dans la session; les courses et dépenses vocales peuvent être conservées dans Supabase lorsqu’il est configuré.
+Les tarifs, taux de change et statistiques sont des estimations de démonstration. Les repères de demande des petits taxis ne sont pas basés sur la météo, le trafic ou les événements en temps réel. Les départs des grands taxis restent dans la session et ne sont pas publiés aux voyageurs. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures; les traductions réussies sont mises en cache 30 minutes et les audios générés une heure pour éviter les appels répétés. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les points nommés sont des repères indicatifs; les coordonnées de la carte désignent le centre approximatif des communes et ne remplacent pas une adresse précise. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Les avis restent dans la session; les courses, dépenses vocales et données propriétaire peuvent être conservées dans Supabase lorsqu’il est configuré.
 
 L’interprète utilise une reconnaissance vocale en ligne configurée pour l’arabe marocain (`ar-MA`). Pour la traduction, il essaie Google Cloud Translation si `GOOGLE_TRANSLATE_API_KEY` est configurée, puis le point d’accès public utilisé par Google Traduction, deux instances publiques LibreTranslate et MyMemory. Ces services publics peuvent limiter ou interrompre les demandes. On peut configurer `MYMEMORY_EMAIL` pour augmenter le quota MyMemory. L’audio et le texte sont transmis à des services en ligne. L’usage anonyme de MyMemory est soumis à une limite quotidienne; consultez ses [conditions et quotas](https://mymemory.translated.net/doc/usagelimits.php). Si tous les services refusent la demande, l’application conserve la transcription et permet de réessayer.
 

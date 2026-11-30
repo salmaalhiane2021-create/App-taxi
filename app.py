@@ -2,6 +2,7 @@ import uuid
 import math
 import html
 import io
+import re
 from datetime import datetime
 
 import pandas as pd
@@ -227,11 +228,116 @@ def audio_player(text_to_speak, language_code, label):
         st.caption(f"Audio momentanément indisponible : {label.lower()}.")
 
 
-def optional_secret(name):
+def optional_secret(name, section=None):
     try:
-        return str(st.secrets.get(name, "")).strip()
+        values = st.secrets.get(section, {}) if section else st.secrets
+        return str(values.get(name, "")).strip()
     except Exception:
         return ""
+
+
+def twilio_auth_configured():
+    return all(optional_secret(name, "twilio") for name in ("api_key_sid", "api_key_secret", "verify_service_sid"))
+
+
+def supabase_storage_configured():
+    return bool(optional_secret("url", "supabase") and optional_secret("secret_key", "supabase"))
+
+
+def send_phone_code(phone_number):
+    service_sid = optional_secret("verify_service_sid", "twilio")
+    response = requests.post(
+        f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications",
+        data={"To": phone_number, "Channel": "sms"},
+        auth=(optional_secret("api_key_sid", "twilio"), optional_secret("api_key_secret", "twilio")),
+        timeout=12,
+    )
+    response.raise_for_status()
+    return response.json().get("status") == "pending"
+
+
+def check_phone_code(phone_number, code):
+    service_sid = optional_secret("verify_service_sid", "twilio")
+    response = requests.post(
+        f"https://verify.twilio.com/v2/Services/{service_sid}/VerificationCheck",
+        data={"To": phone_number, "Code": code.strip()},
+        auth=(optional_secret("api_key_sid", "twilio"), optional_secret("api_key_secret", "twilio")),
+        timeout=12,
+    )
+    response.raise_for_status()
+    return response.json().get("status") == "approved"
+
+
+def normalize_phone_number(value):
+    phone = re.sub(r"[\s().-]", "", value.strip())
+    if phone.startswith("00"):
+        phone = "+" + phone[2:]
+    elif phone.startswith("0") and len(phone) == 10:
+        phone = "+212" + phone[1:]
+    elif phone.startswith("212"):
+        phone = "+" + phone
+    if not re.fullmatch(r"\+[1-9]\d{7,14}", phone):
+        raise ValueError("Entrez un numéro au format international, par exemple +212 6 12 34 56 78.")
+    return phone
+
+
+def save_driver_entry_cloud(entry):
+    entry.setdefault("id", uuid.uuid4().hex)
+    entry.setdefault("user_id", st.session_state.get("active_user_id", "demo"))
+    entry.setdefault("created_at", datetime.now().astimezone().isoformat())
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    if not project_url or not secret_key:
+        raise RuntimeError("La sauvegarde sécurisée n’est pas configurée.")
+    payload = {
+        "id": entry["id"],
+        "user_id": entry["user_id"],
+        "entry_type": entry["kind"],
+        "content": entry["text"],
+        "created_at": entry["created_at"],
+    }
+    response = requests.post(
+        f"{project_url}/rest/v1/driver_entries",
+        params={"on_conflict": "id"},
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        },
+        json=payload,
+        timeout=8,
+    )
+    response.raise_for_status()
+
+
+def load_driver_entries_cloud(user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.get(
+        f"{project_url}/rest/v1/driver_entries",
+        params={
+            "select": "id,user_id,entry_type,content,created_at",
+            "user_id": f"eq.{user_id}",
+            "order": "created_at.desc",
+            "limit": "30",
+        },
+        headers={"apikey": secret_key},
+        timeout=8,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return [
+        {
+            "id": row["id"],
+            "user_id": row["user_id"],
+            "kind": row["entry_type"],
+            "text": row["content"],
+            "time": str(row["created_at"])[11:16],
+            "created_at": row["created_at"],
+            "saved": True,
+        }
+        for row in reversed(rows)
+    ]
 
 
 class TranslationUnavailable(Exception):
@@ -341,6 +447,48 @@ def transcribe_darija_audio(audio_upload):
     return recognizer.recognize_google(audio, language="ar-MA")
 
 
+def transcribe_pending_driver_command():
+    audio_bytes = st.session_state.get("driver_pending_audio")
+    command_kind = st.session_state.get("driver_pending_kind")
+    if not audio_bytes or not command_kind:
+        return "no_audio"
+    try:
+        command_text = transcribe_darija_audio(io.BytesIO(audio_bytes))
+    except sr.UnknownValueError:
+        return "not_understood"
+    except sr.RequestError:
+        return "network_error"
+    except (OSError, ValueError, EOFError):
+        st.session_state.driver_pending_audio = None
+        st.session_state.driver_pending_kind = None
+        return "bad_audio"
+
+    entry = {
+        "id": uuid.uuid4().hex,
+        "user_id": st.session_state.get("active_user_id", "demo"),
+        "kind": command_kind,
+        "text": command_text,
+        "time": datetime.now().astimezone().strftime("%H:%M"),
+        "created_at": datetime.now().astimezone().isoformat(),
+        "saved": False,
+    }
+    st.session_state.driver_voice_entries.append(entry)
+    st.session_state.driver_voice_entries = st.session_state.driver_voice_entries[-30:]
+    st.session_state.driver_pending_audio = None
+    st.session_state.driver_pending_kind = None
+    if command_kind.startswith("📍"):
+        st.session_state.driver_destination = command_text
+
+    if supabase_storage_configured() and st.session_state.get("is_real_user", False):
+        try:
+            save_driver_entry_cloud(entry)
+            entry["saved"] = True
+            return "saved"
+        except (requests.RequestException, RuntimeError):
+            return "pending_save"
+    return "session_only"
+
+
 def money(value, currency="MAD"):
     symbols = {"EUR": "€", "USD": "$", "GBP": "£", "JPY": "¥", "CNY": "¥", "INR": "₹", "BRL": "R$"}
     decimals = 0 if currency in {"MAD", "JPY", "KRW"} else 2
@@ -375,34 +523,122 @@ st.session_state.setdefault("driver_night_mode", True)
 
 # Écran de connexion avant l'affichage des espaces.
 oidc_enabled = auth_is_configured()
-if oidc_enabled:
-    is_logged_in = bool(getattr(st.user, "is_logged_in", False))
-    if not is_logged_in:
-        st.markdown("## 🚕 TAXIYA")
-        header("", "Connexion", "Connectez-vous pour accéder à votre espace.")
-        if st.button("Se connecter", type="primary", use_container_width=True):
-            st.login()
-        st.stop()
-else:
+phone_auth_enabled = twilio_auth_configured()
+oidc_logged_in = oidc_enabled and bool(getattr(st.user, "is_logged_in", False))
+verified_phone = st.session_state.get("verified_phone")
+phone_logged_in = bool(verified_phone)
+is_real_user = oidc_logged_in or phone_logged_in
+
+if not is_real_user and (oidc_enabled or phone_auth_enabled):
+    st.markdown("## 🚕 TAXIYA")
+    login_subtitle = "Un code SMS suffit pour accéder à l’application." if phone_auth_enabled else "Connectez-vous pour accéder à l’application."
+    header("", "Connexion rapide", login_subtitle)
+    if oidc_enabled and st.button("Se connecter avec mon compte", type="primary", use_container_width=True):
+        st.login()
+
+    if phone_auth_enabled:
+        with st.form("phone_login_send_form"):
+            phone_input = st.text_input("📱 Numéro de téléphone · رقم الهاتف", placeholder="+212 6 12 34 56 78")
+            send_code = st.form_submit_button("Recevoir un code SMS", type="primary", use_container_width=True)
+        if send_code:
+            try:
+                normalized_phone = normalize_phone_number(phone_input)
+            except ValueError as error:
+                st.warning(str(error))
+            else:
+                now_seconds = datetime.now().timestamp()
+                last_sent_phone = st.session_state.get("last_otp_phone")
+                last_sent_at = st.session_state.get("last_otp_sent_at", 0)
+                wait_seconds = max(0, 60 - int(now_seconds - last_sent_at)) if normalized_phone == last_sent_phone else 0
+                if wait_seconds:
+                    st.warning(f"Attendez {wait_seconds} secondes avant de demander un autre code.")
+                else:
+                    try:
+                        sent = send_phone_code(normalized_phone)
+                    except (requests.RequestException, ValueError):
+                        st.error("Le SMS n’a pas pu être envoyé. Vérifiez votre numéro et réessayez quand le réseau revient.")
+                    else:
+                        if sent:
+                            st.session_state.pending_login_phone = normalized_phone
+                            st.session_state.last_otp_phone = normalized_phone
+                            st.session_state.last_otp_sent_at = now_seconds
+                            st.session_state.otp_attempts = 0
+                            st.success("Code envoyé. Consultez vos SMS.")
+                        else:
+                            st.error("Le code n’a pas pu être envoyé. Vérifiez votre numéro et réessayez.")
+
+        pending_login_phone = st.session_state.get("pending_login_phone")
+        if pending_login_phone:
+            with st.form("phone_login_verify_form"):
+                otp_code = st.text_input("Code reçu par SMS", max_chars=10)
+                verify_code = st.form_submit_button("Confirmer le code", type="primary", use_container_width=True)
+            if verify_code:
+                if st.session_state.get("otp_attempts", 0) >= 5:
+                    st.session_state.pop("pending_login_phone", None)
+                    st.warning("Trop d’essais. Demandez un nouveau code pour continuer.")
+                else:
+                    try:
+                        verified = check_phone_code(pending_login_phone, otp_code)
+                    except (requests.RequestException, ValueError):
+                        st.error("Vérification indisponible. Votre numéro et le code restent affichés; réessayez quand le réseau revient.")
+                    else:
+                        if verified:
+                            st.session_state.verified_phone = pending_login_phone
+                            st.session_state.pop("pending_login_phone", None)
+                            st.session_state.pop("otp_attempts", None)
+                            st.rerun()
+                        else:
+                            st.session_state.otp_attempts = st.session_state.get("otp_attempts", 0) + 1
+                            st.warning("Code incorrect ou expiré. Vérifiez le SMS et réessayez.")
+    st.stop()
+
+if not is_real_user:
     if not st.session_state.get("demo_access", False):
         st.markdown("## 🚕 TAXIYA")
         header("", "Bienvenue", "Accédez à la démonstration TAXIYA.")
-        st.info("La connexion sécurisée sera activée après la configuration d’un fournisseur OIDC dans les secrets Streamlit.")
+        st.info("Pour activer la connexion par SMS, configurez Twilio Verify dans les secrets Streamlit.")
         if st.button("Entrer dans l’application", type="primary", use_container_width=True):
             st.session_state.demo_access = True
             st.rerun()
         st.stop()
+    st.session_state.setdefault("active_user_id", "demo:" + uuid.uuid4().hex)
+else:
+    if phone_logged_in:
+        st.session_state.active_user_id = "phone:" + verified_phone
+    else:
+        st.session_state.active_user_id = "oidc:" + (
+            getattr(st.user, "sub", "") or getattr(st.user, "email", "authenticated")
+        )
+st.session_state.is_real_user = is_real_user
 
 with st.sidebar:
     st.markdown("## 🚕 TAXIYA")
-    if oidc_enabled:
-        account_name = getattr(st.user, "name", "") or getattr(st.user, "email", "")
+    if is_real_user:
+        account_name = verified_phone or getattr(st.user, "name", "") or getattr(st.user, "email", "")
         if account_name:
             st.caption(account_name)
         if st.button("Se déconnecter", use_container_width=True):
-            st.logout()
+            if oidc_logged_in:
+                st.logout()
+            st.session_state.pop("verified_phone", None)
+            st.session_state.pop("active_user_id", None)
+            st.session_state.driver_voice_entries = []
+            st.session_state.driver_pending_audio = None
+            st.session_state.driver_pending_kind = None
+            st.session_state.driver_history_loaded = False
+            st.session_state.driver_history_attempted = False
+            st.session_state.pop("driver_destination", None)
+            st.session_state.demo_access = False
+            st.rerun()
     elif st.button("Quitter la démonstration", use_container_width=True):
         st.session_state.demo_access = False
+        st.session_state.pop("active_user_id", None)
+        st.session_state.driver_voice_entries = []
+        st.session_state.driver_pending_audio = None
+        st.session_state.driver_pending_kind = None
+        st.session_state.driver_history_loaded = False
+        st.session_state.driver_history_attempted = False
+        st.session_state.pop("driver_destination", None)
         st.rerun()
     st.divider()
     mode = st.radio(
@@ -573,55 +809,112 @@ if mode == "🧳 Voyageur":
         st.caption("Avis de démonstration : ils sont conservés uniquement pendant cette session.")
 
 elif mode == "🚕 Chauffeur":
+    if is_real_user and supabase_storage_configured() and not st.session_state.get("driver_history_loaded"):
+        if not st.session_state.get("driver_history_attempted"):
+            st.session_state.driver_history_attempted = True
+            try:
+                cloud_entries = load_driver_entries_cloud(st.session_state.active_user_id)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                st.session_state.driver_history_unavailable = True
+            else:
+                current_ids = {entry["id"] for entry in st.session_state.driver_voice_entries}
+                st.session_state.driver_voice_entries = [
+                    entry for entry in cloud_entries if entry["id"] not in current_ids
+                ] + st.session_state.driver_voice_entries
+                st.session_state.driver_history_loaded = True
+                st.session_state.driver_history_unavailable = False
+        if st.session_state.get("driver_history_unavailable"):
+            st.warning("Historique non chargé : vos saisies en attente restent conservées dans la session.")
+            if st.button("🔁 Recharger l’historique", key="retry_driver_history"):
+                st.session_state.driver_history_attempted = False
+                st.rerun()
+
     header("", "لوحة السائق · Chauffeur", "تكلم بدل ما تكتب · Parlez au lieu d’écrire.")
     available = st.toggle("🟢 أنا متاح · Disponible pour une course", value=True, key="driver_available")
     st.markdown(f"### {'✅ متاح · Disponible' if available else '⏸️ مرتاح · En pause'}")
 
     st.markdown("## 🎙️ قول شنو بغيتي · Dicter une commande")
-    with st.form("driver_voice_command_form"):
-        voice_command_type = st.selectbox(
-            "اختار الأمر · Choisir",
-            ["📍 Destination · الوجهة", "🚕 Course · رحلة", "💸 Dépense · مصروف"],
-        )
-        voice_command_audio = st.audio_input(
-            "سجّل صوتك · Enregistrer une phrase courte",
-            sample_rate=16000,
-            key="driver_voice_command_audio",
-        )
-        save_voice_command = st.form_submit_button(
-            "🎙️ Enregistrer la commande · سجل الأمر",
-            type="primary",
-            use_container_width=True,
-        )
+    voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
+    if st.session_state.get("driver_pending_audio"):
+        st.info("Terminez ou réessayez la saisie en attente avant d’enregistrer la suivante.")
+    else:
+        with st.form("driver_voice_command_form"):
+            voice_command_type = st.selectbox(
+                "اختار الأمر · Choisir",
+                ["📍 Destination · الوجهة", "🚕 Course · رحلة", "💸 Dépense · مصروف"],
+            )
+            voice_command_audio = st.audio_input(
+                "سجّل صوتك · Enregistrer une phrase courte",
+                sample_rate=16000,
+                key=f"driver_voice_command_audio_{voice_input_generation}",
+            )
+            save_voice_command = st.form_submit_button(
+                "🎙️ Enregistrer la commande · سجل الأمر",
+                type="primary",
+                use_container_width=True,
+            )
 
-    if save_voice_command:
-        if voice_command_audio is None:
-            st.warning("سجّل صوتك أولا · Enregistrez une phrase d’abord.")
-        else:
+        if save_voice_command:
+            if voice_command_audio is None:
+                st.warning("سجّل صوتك أولا · Enregistrez une phrase d’abord.")
+            else:
+                st.session_state.driver_pending_audio = voice_command_audio.getvalue()
+                st.session_state.driver_pending_kind = voice_command_type.split(" · ", 1)[0]
+                st.session_state.driver_voice_input_generation = voice_input_generation + 1
+                with st.spinner("كنسمع · Reconnaissance vocale…"):
+                    command_status = transcribe_pending_driver_command()
+                if command_status == "saved":
+                    st.success("تحفظات بأمان · Commande sauvegardée.")
+                elif command_status == "session_only":
+                    st.info("Commande gardée dans cette session. Configurez la sauvegarde cloud pour la conserver après déconnexion.")
+                elif command_status == "pending_save":
+                    st.warning("Réseau coupé : la commande est gardée ici. Réessayez la sauvegarde quand la connexion revient.")
+                elif command_status == "network_error":
+                    st.warning("Connexion coupée : l’enregistrement vocal est conservé. Réessayez la transcription quand le réseau revient.")
+                elif command_status == "not_understood":
+                    st.warning("Je n’ai pas compris, mais l’enregistrement est conservé. Réessayez ou enregistrez une phrase plus courte.")
+                elif command_status == "bad_audio":
+                    st.warning("L’enregistrement n’a pas pu être lu. Réenregistrez une phrase courte.")
+
+    if st.session_state.get("driver_pending_audio"):
+        retry_col, redo_col = st.columns(2)
+        with retry_col:
+            retry_voice_command = st.button("🔁 Réessayer · عاود", key="retry_driver_voice_command", type="primary", use_container_width=True)
+        with redo_col:
+            redo_voice_command = st.button("🎙️ Refaire", key="redo_driver_voice_command", use_container_width=True)
+        if redo_voice_command:
+            st.session_state.driver_pending_audio = None
+            st.session_state.driver_pending_kind = None
+            st.rerun()
+        if retry_voice_command:
             with st.spinner("كنسمع · Reconnaissance vocale…"):
-                try:
-                    command_text = transcribe_darija_audio(voice_command_audio)
-                except sr.UnknownValueError:
-                    st.warning("ما فهمتش الكلام · La phrase n’a pas été comprise. Réessayez près du téléphone.")
-                except sr.RequestError:
-                    st.error("التعرف على الصوت غير متوفر · Reconnaissance vocale indisponible.")
-                else:
-                    command_kind = voice_command_type.split(" · ", 1)[0]
-                    voice_entry = {
-                        "kind": command_kind,
-                        "text": command_text,
-                        "time": datetime.now().astimezone().strftime("%H:%M"),
-                    }
-                    st.session_state.driver_voice_entries.append(voice_entry)
-                    st.session_state.driver_voice_entries = st.session_state.driver_voice_entries[-30:]
-                    if command_kind.startswith("📍"):
-                        st.session_state.driver_destination = command_text
-                    st.session_state.driver_last_voice_saved = True
-                    st.rerun()
+                command_status = transcribe_pending_driver_command()
+            if command_status == "saved":
+                st.success("تحفظات بأمان · Commande sauvegardée.")
+            elif command_status == "session_only":
+                st.info("Commande gardée dans cette session. Configurez la sauvegarde cloud pour la conserver après déconnexion.")
+            elif command_status == "pending_save":
+                st.warning("Réseau coupé : la commande est gardée ici. Réessayez la sauvegarde quand la connexion revient.")
+            elif command_status == "network_error":
+                st.warning("Connexion toujours indisponible. L’enregistrement reste conservé.")
+            elif command_status == "not_understood":
+                st.warning("Je n’ai pas compris. L’enregistrement est toujours conservé.")
+            elif command_status == "bad_audio":
+                st.warning("L’enregistrement n’a pas pu être lu. Réenregistrez une phrase courte.")
 
-    if st.session_state.get("driver_last_voice_saved"):
-        st.success("تسجلات · Commande enregistrée.")
-        st.session_state.driver_last_voice_saved = False
+    unsaved_entries = [entry for entry in st.session_state.driver_voice_entries if not entry.get("saved")]
+    if unsaved_entries and supabase_storage_configured() and is_real_user:
+        if st.button(f"☁️ Synchroniser {len(unsaved_entries)} saisie(s)", key="sync_driver_entries", type="primary", use_container_width=True):
+            try:
+                for entry in unsaved_entries:
+                    save_driver_entry_cloud(entry)
+                    entry["saved"] = True
+            except (requests.RequestException, RuntimeError):
+                st.warning("Certaines saisies restent en attente. Elles sont conservées; réessayez quand le réseau revient.")
+            else:
+                st.success("Toutes les saisies sont sauvegardées.")
+    elif not supabase_storage_configured():
+        st.caption("Sauvegarde cloud sécurisée à configurer pour garder les saisies après la fin de la session.")
     if st.session_state.get("driver_destination"):
         st.markdown(
             f"<div class='card' style='font-size:1.25rem'>📍 الوجهة · Destination : "
@@ -629,14 +922,15 @@ elif mode == "🚕 Chauffeur":
             unsafe_allow_html=True,
         )
     if st.session_state.driver_voice_entries:
-        last_voice_entry = st.session_state.driver_voice_entries[-1]
-        st.caption(
-            f"Dernière commande · {last_voice_entry['kind']} · {last_voice_entry['time']}"
-        )
-        st.markdown(
-            f"<div class='card' style='font-size:1.1rem'>{html.escape(last_voice_entry['text'])}</div>",
-            unsafe_allow_html=True,
-        )
+        with st.expander(f"📋 Dernières saisies · {len(st.session_state.driver_voice_entries)}"):
+            for voice_entry in reversed(st.session_state.driver_voice_entries[-5:]):
+                save_state = "☁️ Sauvegardée" if voice_entry.get("saved") else "⏳ En attente"
+                st.markdown(
+                    f"<div class='card' style='font-size:1rem;margin-bottom:.5rem'>"
+                    f"{html.escape(voice_entry['kind'])} · {voice_entry['time']} · {save_state}<br>"
+                    f"{html.escape(voice_entry['text'])}</div>",
+                    unsafe_allow_html=True,
+                )
 
     st.write("")
     left_driver, right_driver = st.columns(2, gap="large")

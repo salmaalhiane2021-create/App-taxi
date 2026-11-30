@@ -36,7 +36,32 @@ client_secret = "VOTRE_CLIENT_SECRET"
 server_metadata_url = "https://accounts.google.com/.well-known/openid-configuration"
 ```
 
-Enregistrez aussi l’adresse de redirection affichée ci-dessus dans la configuration du fournisseur OIDC. Ne publiez jamais `client_secret` ou `cookie_secret` sur GitHub. Une fois configurée, l’application exige la connexion OIDC avant d’afficher les espaces et propose la déconnexion.
+Enregistrez aussi l’adresse de redirection affichée ci-dessus dans la configuration du fournisseur OIDC. Ne publiez jamais `client_secret` ou `cookie_secret` sur GitHub. Une fois un fournisseur OIDC ou SMS configuré, l’application exige une identité vérifiée avant d’afficher les espaces et propose la déconnexion.
+
+### Connexion rapide par téléphone
+
+Pour activer l’accès par SMS sans formulaire d’inscription, créez un service Twilio Verify et une clé API Twilio, puis ajoutez ces secrets à Streamlit Cloud :
+
+```toml
+[twilio]
+api_key_sid = "SK..."
+api_key_secret = "..."
+verify_service_sid = "VA..."
+```
+
+Le chauffeur saisit son numéro au format international (un numéro marocain commençant par `06` ou `07` est converti automatiquement), reçoit un code à usage unique, puis accède à l’application sans formulaire d’inscription. L’envoi des SMS dépend du compte Twilio, de ses tarifs et de ses limites. Sans fournisseur d’identité configuré, l’application garde l’accès de démonstration.
+
+### Sauvegarde des courses et dépenses
+
+Les enregistrements vocaux reçus par l’application restent en attente dans la session si la transcription ou la sauvegarde cloud échoue. Pour une conservation sécurisée après la fin de session, créez une table Supabase avec le script [`supabase_driver_entries.sql`](supabase_driver_entries.sql), puis configurez côté serveur :
+
+```toml
+[supabase]
+url = "https://VOTRE-PROJET.supabase.co"
+secret_key = "sb_secret_..."
+```
+
+La clé secrète Supabase doit rester dans les **Secrets** Streamlit; l’application l’utilise uniquement côté serveur et associe les enregistrements à l’identité vérifiée. Les saisies en attente peuvent être synchronisées après le retour du réseau. Sans Supabase configuré, elles ne sont gardées que dans la session en cours. Une coupure avant l’envoi de l’enregistrement du téléphone au serveur nécessite de réessayer l’envoi.
 
 ## Parcours disponibles
 
@@ -46,7 +71,7 @@ Enregistrez aussi l’adresse de redirection affichée ci-dessus dans la configu
 
 ## Limites de la maquette
 
-Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures; les traductions réussies sont mises en cache 30 minutes et les audios générés une heure pour éviter les appels répétés. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les points nommés sont des repères indicatifs; les coordonnées de la carte désignent le centre approximatif des communes et ne remplacent pas une adresse précise. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Les avis et commandes vocales du chauffeur sont conservés uniquement dans la session en cours; les commandes ne sont pas encore transmises à un répartiteur ni à un système comptable.
+Les tarifs, taux de change et statistiques sont des estimations de démonstration. La liste des communes urbaines est chargée depuis l’[API Communes du Maroc](https://communes.pages.dev/fr/docs/api/) et mise en cache 24 heures; les traductions réussies sont mises en cache 30 minutes et les audios générés une heure pour éviter les appels répétés. Il faut une connexion Internet pour charger la liste complète ; une liste réduite est prévue en secours. Les points nommés sont des repères indicatifs; les coordonnées de la carte désignent le centre approximatif des communes et ne remplacent pas une adresse précise. Le bouton de réservation simule une confirmation : aucun paiement, transfert, réservation réelle ou vérification de licence n’est effectué. Les avis restent dans la session; les courses et dépenses vocales peuvent être conservées dans Supabase lorsqu’il est configuré.
 
 L’interprète utilise une reconnaissance vocale en ligne configurée pour l’arabe marocain (`ar-MA`). Pour la traduction, il essaie Google Cloud Translation si `GOOGLE_TRANSLATE_API_KEY` est configurée, puis le point d’accès public utilisé par Google Traduction, deux instances publiques LibreTranslate et MyMemory. Ces services publics peuvent limiter ou interrompre les demandes. On peut configurer `MYMEMORY_EMAIL` pour augmenter le quota MyMemory. L’audio et le texte sont transmis à des services en ligne. L’usage anonyme de MyMemory est soumis à une limite quotidienne; consultez ses [conditions et quotas](https://mymemory.translated.net/doc/usagelimits.php). Si tous les services refusent la demande, l’application conserve la transcription et permet de réessayer.
 

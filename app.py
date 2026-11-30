@@ -49,7 +49,10 @@ st.markdown(
     .stop:before { content:''; position:absolute; width:9px;height:9px;left:-5.5px;top:4px;border-radius:50%;background:#111; }
     .stop small { color:#222; }
     .receipt { background:#fff; border:2px dashed #111; border-radius:14px; padding:1.2rem; }
-    div.stButton > button[kind="primary"], div.stButton > button[kind="primary"] * { background:#111; color:#fff !important; -webkit-text-fill-color:#fff !important; border-color:#111; }
+    div.stButton > button[kind="primary"], div.stButton > button[kind="primary"] *,
+    [data-testid="stFormSubmitButton"] button, [data-testid="stFormSubmitButton"] button * {
+        background:#111; color:#fff !important; -webkit-text-fill-color:#fff !important; border-color:#111;
+    }
     div.stButton > button[kind="primary"] { border:2px solid #111; border-radius:10px; min-height:3.2rem; font-size:1.05rem; font-weight:700; }
     div.stButton > button { border:2px solid #111; border-radius:10px; color:#111; min-height:2.8rem; font-weight:600; }
     .fine { font-size:.9rem; color:#222; }

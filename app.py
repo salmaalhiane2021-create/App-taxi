@@ -213,6 +213,11 @@ def translate_darija_text(text, target_language):
             "google",
         ),
         (
+            "Google Traduction · secours",
+            "https://translate.googleapis.com/translate_a/single",
+            "google_web",
+        ),
+        (
             "LibreTranslate · Argos",
             "https://translate.argosopentech.com/translate",
             "libretranslate",
@@ -250,6 +255,22 @@ def translate_darija_text(text, target_language):
                 )
                 response.raise_for_status()
                 translated = response.json()["data"]["translations"][0]["translatedText"].strip()
+            elif provider_type == "google_web":
+                response = requests.get(
+                    endpoint,
+                    params={
+                        "client": "gtx",
+                        "sl": "ar",
+                        "tl": target_language,
+                        "dt": "t",
+                        "q": text,
+                    },
+                    headers={"User-Agent": "Mozilla/5.0 TAXIYA/1.0"},
+                    timeout=12,
+                )
+                response.raise_for_status()
+                segments = response.json()[0]
+                translated = "".join(segment[0] for segment in segments if segment and segment[0]).strip()
             else:
                 memory_params = {"q": text, "langpair": f"ar|{target_language}"}
                 contact_email = optional_secret("MYMEMORY_EMAIL")

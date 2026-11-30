@@ -531,18 +531,25 @@ elif mode == "🚕 Chauffeur":
     if result:
         st.markdown("### 🗣️ Phrase reconnue en darija")
         st.markdown(f"<div class='card' dir='rtl' style='font-size:1.35rem'>{html.escape(result['source'])}</div>", unsafe_allow_html=True)
+        st.markdown(f"### 🌍 Traduction · {html.escape(result['language'])}")
         if result["translation"]:
-            st.markdown(f"### 🌍 Traduction · {result['language']}")
-            st.markdown(f"<div class='card' style='font-size:1.35rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
+            direction = "rtl" if result["target_code"] == "ar" else "ltr"
+            st.markdown(f"<div class='card' dir='{direction}' style='font-size:1.35rem;min-height:4.5rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
             audio_player(result["translation"], result["target_code"], "Faire écouter la traduction au voyageur")
-        elif st.button("Réessayer la traduction", key="retry_driver_translation"):
-            try:
-                translated_text, provider_name = translate_darija_text(result["source"], result["target_code"])
-                result["translation"] = translated_text
-                result["provider"] = provider_name
-                st.rerun()
-            except (TranslationUnavailable, ValueError) as error:
-                st.warning(str(error))
+        else:
+            st.markdown(
+                "<div class='card' style='font-size:1.1rem;min-height:4.5rem;color:#333'>"
+                "La traduction dans la langue choisie apparaîtra ici.</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button("Réessayer la traduction", key="retry_driver_translation"):
+                try:
+                    translated_text, provider_name = translate_darija_text(result["source"], result["target_code"])
+                    result["translation"] = translated_text
+                    result["provider"] = provider_name
+                    st.rerun()
+                except (TranslationUnavailable, ValueError) as error:
+                    st.warning(str(error))
     st.caption("L’audio et le texte sont traités par des services en ligne. N’enregistrez pas d’informations personnelles.")
 
 else:

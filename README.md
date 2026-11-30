@@ -67,7 +67,7 @@ La clé secrète Supabase doit rester dans les **Secrets** Streamlit; l’applic
 
 - **Voyageur** : choix des villes, points de départ/arrivée, petit ou grand taxi et nombre de voyageurs; compteur estimatif selon la distance et le type de taxi; espèces, carte ou portefeuille mobile, reçu téléchargeable, avis chauffeur avec étoiles/commentaire et signalement simple.
 - **Chauffeur** : choix de l’interface en français ou darija; les options des petits et grands taxis, les dépenses, les motifs de signalement et les langues de traduction suivent ce choix. Mode nuit et gros boutons. Le tableau du jour distingue recettes, espèces, dépenses (gasoil, essence, lavage, réparation) et net restant, avec un exemple de journée et une saisie rapide à un montant. Les petits taxis voient des repères de zones; les grands taxis suivent places, ligne et départ. Dictée vocale, traduction audio et signalement séparé sont aussi disponibles.
-- **Propriétaire** : espace séparé pour les recettes du jour par chauffeur, les véhicules et les échéances d’entretien.
+- **Propriétaire** : fiches chauffeur/véhicule réutilisables, recettes et courses par jour, totaux semaine/mois, calcul de la part convenue et des sommes déjà versées/restantes. Le bilan filtre aujourd’hui/semaine/mois et s’exporte en CSV ou résumé WhatsApp. Les entretiens suivent dates et kilomètres, avec alertes proches/dépassées et coûts cumulés par véhicule. Le mode exemple utilise des données fictives isolées qui ne sont jamais envoyées sur Supabase.
 - **Partenaires** : demande de pré-réservation d’un transfert hôtel, aéroport, gare ou stade.
 
 ## Limites de la maquette

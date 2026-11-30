@@ -4,6 +4,7 @@ import html
 import io
 import re
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
 import pandas as pd
 import requests
@@ -438,7 +439,7 @@ def load_owner_records_cloud(user_id):
             "select": "id,user_id,record_type,payload,created_at",
             "user_id": f"eq.{user_id}",
             "order": "created_at.desc",
-            "limit": "200",
+            "limit": "1000",
         },
         headers={"apikey": secret_key},
         timeout=8,
@@ -524,25 +525,27 @@ def record_driver_finance(record_type, category, amount, day, note="", record_id
     return "session_only"
 
 
-def record_owner_action(record_type, payload, record_id=None):
+def record_owner_action(record_type, payload, record_id=None, demo=False):
     record = {
         "id": record_id or uuid.uuid4().hex,
         "user_id": st.session_state.get("active_user_id", ""),
         "record_type": record_type,
         "payload": payload,
         "created_at": datetime.now().astimezone().isoformat(),
-        "saved": False,
+        "saved": bool(demo),
+        "demo": bool(demo),
     }
+    records = st.session_state.owner_demo_records if demo else st.session_state.owner_records
     existing_index = next(
-        (index for index, current in enumerate(st.session_state.owner_records) if current["id"] == record["id"]),
+        (index for index, current in enumerate(records) if current["id"] == record["id"]),
         None,
     )
     if existing_index is None:
-        st.session_state.owner_records.append(record)
+        records.append(record)
     else:
-        st.session_state.owner_records[existing_index] = record
+        records[existing_index] = record
 
-    if supabase_storage_configured() and st.session_state.get("is_real_user", False):
+    if not demo and supabase_storage_configured() and st.session_state.get("is_real_user", False):
         try:
             save_owner_record_cloud(record)
             record["saved"] = True
@@ -550,6 +553,69 @@ def record_owner_action(record_type, payload, record_id=None):
         except requests.RequestException:
             return "pending"
     return "session_only"
+
+
+def owner_demo_record(record_type, payload, user_id, record_id):
+    return {
+        "id": record_id,
+        "user_id": user_id,
+        "record_type": record_type,
+        "payload": payload,
+        "created_at": datetime.now().astimezone().isoformat(),
+        "saved": True,
+        "demo": True,
+    }
+
+
+def build_owner_demo_records(today, user_id):
+    records = []
+    profiles = [
+        {"driver_id": "demo-driver-amina", "driver": "Amina", "vehicle": "Taxi · 12345-A-6", "settlement_type": "percentage", "settlement_value": 20.0},
+        {"driver_id": "demo-driver-youssef", "driver": "Youssef", "vehicle": "Taxi · 67890-B-6", "settlement_type": "fixed_daily", "settlement_value": 180.0},
+    ]
+    for profile in profiles:
+        records.append(owner_demo_record("driver_profile", profile, user_id, profile["driver_id"]))
+
+    for profile, days_ago, amount, rides in [
+        (profiles[0], 0, 920.0, 14), (profiles[0], 1, 810.0, 12),
+        (profiles[0], 3, 760.0, 11), (profiles[1], 0, 780.0, 10),
+        (profiles[1], 2, 840.0, 12), (profiles[1], 5, 690.0, 9),
+    ]:
+        record_day = today - timedelta(days=days_ago)
+        share = amount * profile["settlement_value"] / 100 if profile["settlement_type"] == "percentage" else profile["settlement_value"]
+        payload = {
+            "date": record_day.isoformat(), "driver_id": profile["driver_id"],
+            "driver": profile["driver"], "vehicle": profile["vehicle"],
+            "amount": amount, "rides": rides, "settlement_type": profile["settlement_type"],
+            "settlement_value": profile["settlement_value"], "owner_share": share,
+            "owner_paid": max(0.0, share - (35.0 if profile["driver"] == "Amina" else 60.0)) if days_ago == 0 else share,
+        }
+        record_id = f"demo-daily-{profile['driver_id']}-{record_day.isoformat()}"
+        records.append(owner_demo_record("driver_daily", payload, user_id, record_id))
+
+    records.extend([
+        owner_demo_record("maintenance", {
+            "vehicle": profiles[0]["vehicle"], "driver_id": profiles[0]["driver_id"],
+            "maintenance": "Vidange", "last_date": (today - timedelta(days=35)).isoformat(),
+            "next_due": (today + timedelta(days=12)).isoformat(), "cost": 650.0,
+            "current_km": 165500, "interval_km": 8000, "next_due_km": 173500,
+        }, user_id, "demo-maintenance-amina"),
+        owner_demo_record("maintenance", {
+            "vehicle": profiles[1]["vehicle"], "driver_id": profiles[1]["driver_id"],
+            "maintenance": "Pneus", "last_date": (today - timedelta(days=12)).isoformat(),
+            "next_due": (today + timedelta(days=70)).isoformat(), "cost": 1800.0,
+            "current_km": 89200, "interval_km": 0, "next_due_km": 0,
+        }, user_id, "demo-maintenance-youssef"),
+        owner_demo_record("vehicle_odometer", {
+            "vehicle": profiles[0]["vehicle"], "driver_id": profiles[0]["driver_id"],
+            "driver": profiles[0]["driver"], "current_km": 172900,
+        }, user_id, "demo-odometer-amina"),
+        owner_demo_record("vehicle_odometer", {
+            "vehicle": profiles[1]["vehicle"], "driver_id": profiles[1]["driver_id"],
+            "driver": profiles[1]["driver"], "current_km": 89200,
+        }, user_id, "demo-odometer-youssef"),
+    ])
+    return records
 
 
 class TranslationUnavailable(Exception):
@@ -744,6 +810,8 @@ if "ride_reports" not in st.session_state:
     st.session_state.ride_reports = []
 if "owner_records" not in st.session_state:
     st.session_state.owner_records = []
+if "owner_demo_records" not in st.session_state:
+    st.session_state.owner_demo_records = []
 if "driver_grand_departures" not in st.session_state:
     st.session_state.driver_grand_departures = []
 if st.session_state.get("demo_access_version") != "phone-required-v2":
@@ -866,6 +934,8 @@ with st.sidebar:
             st.session_state.driver_finance_records = []
             st.session_state.driver_finance_user_id = None
             st.session_state.owner_records = []
+            st.session_state.owner_demo_records = []
+            st.session_state.pop("owner_demo_mode", None)
             st.session_state.driver_grand_departures = []
             st.session_state.driver_pending_audio = None
             st.session_state.driver_pending_kind = None
@@ -890,6 +960,8 @@ with st.sidebar:
             st.session_state.driver_finance_user_id = None
             st.session_state.driver_voice_entries = []
             st.session_state.owner_records = []
+            st.session_state.owner_demo_records = []
+            st.session_state.pop("owner_demo_mode", None)
             st.session_state.driver_grand_departures = []
             st.session_state.driver_pending_audio = None
             st.session_state.driver_pending_kind = None
@@ -1591,136 +1663,423 @@ else:
                 st.session_state.owner_history_attempted = False
                 st.rerun()
 
-    header("", "Espace propriétaire · مول الطوموبيل", "Recettes, entretien et suivi par chauffeur.")
+    header("", "Espace propriétaire · مول الطوموبيل", "Chauffeurs, recettes, véhicules et entretien.")
+    today = datetime.now().date()
     owner_notice = st.session_state.pop("owner_action_notice", None)
     if owner_notice:
         notice_type, notice_text = owner_notice
         getattr(st, notice_type)(notice_text)
-    today = datetime.now().date()
-    daily_col, maintenance_col, driver_col = st.columns(3)
-    today_receipts = [
-        record for record in st.session_state.owner_records
-        if record.get("record_type") == "driver_daily"
-        and record.get("payload", {}).get("date") == today.isoformat()
-    ]
-    daily_total = sum(float(record["payload"].get("amount", 0)) for record in today_receipts)
-    maintenance_due = []
-    for record in st.session_state.owner_records:
-        payload = record.get("payload", {})
-        if record.get("record_type") != "maintenance" or not payload.get("next_due"):
-            continue
-        try:
-            due_date = datetime.strptime(payload["next_due"], "%Y-%m-%d").date()
-        except ValueError:
-            continue
-        if due_date <= today + timedelta(days=30):
-            maintenance_due.append((due_date, payload))
-    daily_col.metric("Recette du jour", money(daily_total))
-    maintenance_col.metric("Entretiens à surveiller", len(maintenance_due))
-    driver_col.metric("Chauffeurs suivis", len({record["payload"].get("driver", "") for record in today_receipts}))
 
-    driver_panel, maintenance_panel = st.columns(2, gap="large")
-    with driver_panel:
-        st.markdown("## 👥 Recette par chauffeur")
-        with st.form("owner_driver_daily_form"):
-            owner_driver_name = st.text_input("Nom du chauffeur")
-            owner_vehicle = st.text_input("Véhicule / matricule")
-            owner_driver_amount = st.number_input("Recette du jour (MAD)", min_value=0.0, step=50.0)
-            owner_driver_rides = st.number_input("Courses du jour", min_value=0, step=1)
-            save_driver_daily = st.form_submit_button("Enregistrer la recette", type="primary", use_container_width=True)
-        if save_driver_daily:
-            if not owner_driver_name.strip():
-                st.warning("Ajoutez le nom du chauffeur.")
+    owner_demo_mode = st.toggle(
+        "Mode exemple · données fictives (jamais sauvegardées)",
+        value=not is_real_user,
+        key="owner_demo_mode",
+    )
+    if owner_demo_mode and not st.session_state.owner_demo_records:
+        st.session_state.owner_demo_records = build_owner_demo_records(today, st.session_state.get("active_user_id", "exemple"))
+    owner_data = st.session_state.owner_demo_records if owner_demo_mode else st.session_state.owner_records
+    if owner_demo_mode:
+        st.info("Vous consultez des données d’exemple. Les changements faits ici ne sont pas envoyés sur Supabase.")
+    elif not is_real_user:
+        st.info("Mode local : les données restent dans cette session.")
+
+    period_label = st.selectbox("Période du bilan", ["Aujourd’hui", "Cette semaine", "Ce mois"], key="owner_period")
+    if period_label == "Aujourd’hui":
+        period_start = today
+    elif period_label == "Cette semaine":
+        period_start = today - timedelta(days=today.weekday())
+    else:
+        period_start = today.replace(day=1)
+
+    def owner_day(record, payload):
+        value = payload.get("date") or payload.get("last_date")
+        if not value:
+            value = str(record.get("created_at", ""))[:10]
+        try:
+            return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+        except ValueError:
+            return None
+
+    driver_profiles = {}
+    for record in owner_data:
+        payload = record.get("payload", {})
+        if record.get("record_type") == "driver_profile":
+            profile_id = payload.get("driver_id") or record["id"]
+            driver_profiles[profile_id] = {**payload, "driver_id": profile_id}
+    for record in owner_data:
+        payload = record.get("payload", {})
+        if record.get("record_type") != "driver_daily" or not payload.get("driver"):
+            continue
+        driver_name = payload["driver"].strip()
+        vehicle = payload.get("vehicle", "").strip()
+        profile_id = payload.get("driver_id") or uuid.uuid5(
+            uuid.NAMESPACE_URL, f"driver:{driver_name.casefold()}:{vehicle.casefold()}"
+        ).hex
+        driver_profiles.setdefault(profile_id, {
+            "driver_id": profile_id, "driver": driver_name, "vehicle": vehicle,
+            "settlement_type": payload.get("settlement_type", "percentage"),
+            "settlement_value": float(payload.get("settlement_value", 0) or 0),
+        })
+    sorted_driver_ids = sorted(driver_profiles, key=lambda key: driver_profiles[key].get("driver", "").casefold())
+
+    driver_daily_records = [record for record in owner_data if record.get("record_type") == "driver_daily"]
+    maintenance_records = [record for record in owner_data if record.get("record_type") == "maintenance"]
+    period_driver_records = [
+        record for record in driver_daily_records
+        if (owner_day(record, record.get("payload", {})) or date.min) >= period_start
+        and (owner_day(record, record.get("payload", {})) or date.max) <= today
+    ]
+    period_maintenance_records = [
+        record for record in maintenance_records
+        if (owner_day(record, record.get("payload", {})) or date.min) >= period_start
+        and (owner_day(record, record.get("payload", {})) or date.max) <= today
+    ]
+    period_revenue = sum(float(record["payload"].get("amount", 0) or 0) for record in period_driver_records)
+    period_maintenance_cost = sum(float(record["payload"].get("cost", 0) or 0) for record in period_maintenance_records)
+    period_owner_share = sum(float(record["payload"].get("owner_share", 0) or 0) for record in period_driver_records)
+    period_owner_paid = sum(
+        float(record["payload"].get("owner_paid", record["payload"].get("owner_share", 0)) or 0)
+        for record in period_driver_records
+    )
+    period_owner_due = max(0.0, period_owner_share - period_owner_paid)
+    net_period = period_owner_paid - period_maintenance_cost
+    summary_cols = st.columns(5)
+    summary_cols[0].metric("Recettes taxis (brut)", money(period_revenue))
+    summary_cols[1].metric("Encaissé propriétaire", money(period_owner_paid))
+    summary_cols[2].metric("Frais d’entretien", money(period_maintenance_cost))
+    summary_cols[3].metric("Résultat net propriétaire", money(net_period))
+    summary_cols[4].metric("À recevoir", money(period_owner_due))
+
+    def driver_id_for_payload(payload):
+        name = payload.get("driver", "").strip()
+        vehicle = payload.get("vehicle", "").strip()
+        return payload.get("driver_id") or uuid.uuid5(
+            uuid.NAMESPACE_URL, f"driver:{name.casefold()}:{vehicle.casefold()}"
+        ).hex
+
+    today_by_driver = {}
+    week_by_driver = {}
+    month_by_driver = {}
+    period_share_by_driver = {}
+    for record in driver_daily_records:
+        payload = record.get("payload", {})
+        driver_id = driver_id_for_payload(payload)
+        record_day = owner_day(record, payload)
+        amount = float(payload.get("amount", 0) or 0)
+        if record_day == today:
+            current = today_by_driver.setdefault(driver_id, {"amount": 0.0, "rides": 0})
+            current["amount"] += amount
+            current["rides"] += int(payload.get("rides", 0) or 0)
+        if record_day and today - timedelta(days=today.weekday()) <= record_day <= today:
+            week_by_driver[driver_id] = week_by_driver.get(driver_id, 0.0) + amount
+        if record_day and record_day.replace(day=1) == today.replace(day=1):
+            month_by_driver[driver_id] = month_by_driver.get(driver_id, 0.0) + amount
+        if record_day and period_start <= record_day <= today:
+            period_share_by_driver[driver_id] = period_share_by_driver.get(driver_id, 0.0) + float(payload.get("owner_share", 0) or 0)
+
+    st.markdown("## 👥 Chauffeurs et recettes")
+    with st.expander("＋ Ajouter un chauffeur", expanded=not bool(driver_profiles)):
+        settlement_type = st.selectbox(
+            "Accord propriétaire / chauffeur",
+            ["percentage", "fixed_daily"],
+            format_func=lambda value: "Part de recette (%)" if value == "percentage" else "Montant fixe par jour (MAD)",
+            key="owner_new_settlement_type",
+        )
+        with st.form("owner_add_driver_profile_form"):
+            new_driver_name = st.text_input("Nom du chauffeur", key="owner_new_driver_name")
+            new_driver_vehicle = st.text_input("Véhicule / matricule", key="owner_new_driver_vehicle")
+            settlement_value = st.number_input(
+                "Pourcentage de la recette" if settlement_type == "percentage" else "Montant journalier (MAD)",
+                min_value=0.0, max_value=100.0 if settlement_type == "percentage" else 10000.0,
+                step=1.0 if settlement_type == "percentage" else 50.0,
+                key=f"owner_new_settlement_value_{settlement_type}",
+            )
+            save_new_driver = st.form_submit_button("Ajouter le chauffeur", type="primary", use_container_width=True)
+        if save_new_driver:
+            if not new_driver_name.strip() or not new_driver_vehicle.strip():
+                st.warning("Renseignez le nom et le véhicule.")
             else:
-                driver_name = owner_driver_name.strip()
-                owner_record_id = uuid.uuid5(
+                profile_id = uuid.uuid5(
                     uuid.NAMESPACE_URL,
-                    f"{st.session_state.active_user_id}:{today.isoformat()}:{driver_name.casefold()}:{owner_vehicle.strip().casefold()}",
+                    f"driver:{new_driver_name.strip().casefold()}:{new_driver_vehicle.strip().casefold()}",
                 ).hex
-                save_status = record_owner_action(
-                    "driver_daily",
+                profile_record_id = uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"{st.session_state.get('active_user_id', 'demo')}:driver-profile:{profile_id}",
+                ).hex
+                status = record_owner_action(
+                    "driver_profile",
                     {
-                        "date": today.isoformat(),
-                        "driver": driver_name,
-                        "vehicle": owner_vehicle.strip(),
-                        "amount": float(owner_driver_amount),
-                        "rides": int(owner_driver_rides),
+                        "driver_id": profile_id, "driver": new_driver_name.strip(),
+                        "vehicle": new_driver_vehicle.strip(), "settlement_type": settlement_type,
+                        "settlement_value": float(settlement_value),
                     },
-                    record_id=owner_record_id,
+                    record_id=profile_record_id, demo=owner_demo_mode,
                 )
-                if save_status == "saved":
-                    st.session_state.owner_action_notice = ("success", "Recette enregistrée dans le suivi sécurisé.")
-                elif save_status == "pending":
-                    st.session_state.owner_action_notice = ("warning", "Réseau indisponible : la recette reste en attente de synchronisation.")
-                else:
-                    st.session_state.owner_action_notice = ("info", "Recette conservée dans cette session. Configurez Supabase pour la garder après déconnexion.")
+                st.session_state.owner_action_notice = (
+                    "success" if status in {"saved", "session_only"} else "warning",
+                    "Chauffeur ajouté à la liste." if status != "pending" else "Réseau indisponible : réessayez l’enregistrement.",
+                )
                 st.rerun()
 
-        if today_receipts:
-            st.dataframe(
-                pd.DataFrame([
-                    {
-                        "Chauffeur": record["payload"].get("driver", ""),
-                        "Véhicule": record["payload"].get("vehicle", ""),
-                        "Courses": record["payload"].get("rides", 0),
-                        "Recette MAD": record["payload"].get("amount", 0),
-                        "Sauvegarde": "Cloud" if record.get("saved") else "En attente",
-                    }
-                    for record in today_receipts
-                ]),
-                hide_index=True,
-                use_container_width=True,
+    if sorted_driver_ids:
+        with st.form("owner_driver_daily_form"):
+            selected_driver_id = st.selectbox(
+                "Chauffeur · véhicule", sorted_driver_ids,
+                format_func=lambda value: f"{driver_profiles[value].get('driver', '')} · {driver_profiles[value].get('vehicle', '')}",
+                key="owner_selected_driver_id_demo" if owner_demo_mode else "owner_selected_driver_id_real",
             )
+            selected_profile = driver_profiles[selected_driver_id]
+            owner_driver_amount = st.number_input("Recette du jour (MAD)", min_value=0.0, step=50.0, key="owner_driver_amount")
+            owner_driver_rides = st.number_input("Courses du jour", min_value=0, step=1, key="owner_driver_rides")
+            owner_paid_amount = st.number_input("Déjà versé au propriétaire (MAD)", min_value=0.0, step=50.0, key="owner_driver_paid")
+            save_driver_daily = st.form_submit_button("Enregistrer la journée", type="primary", use_container_width=True)
+        if save_driver_daily:
+            if owner_driver_amount <= 0:
+                st.warning("Saisissez une recette supérieure à zéro.")
+            else:
+                share_type = selected_profile.get("settlement_type", "percentage")
+                share_value = float(selected_profile.get("settlement_value", 0) or 0)
+                owner_share = owner_driver_amount * share_value / 100 if share_type == "percentage" else min(owner_driver_amount, share_value)
+                owner_record_id = uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"{st.session_state.get('active_user_id', 'demo')}:{today.isoformat()}:{selected_driver_id}",
+                ).hex
+                status = record_owner_action(
+                    "driver_daily",
+                    {
+                        "date": today.isoformat(), "driver_id": selected_driver_id,
+                        "driver": selected_profile.get("driver", ""), "vehicle": selected_profile.get("vehicle", ""),
+                        "amount": float(owner_driver_amount), "rides": int(owner_driver_rides),
+                        "settlement_type": share_type, "settlement_value": share_value,
+                        "owner_share": owner_share, "owner_paid": float(owner_paid_amount),
+                    },
+                    record_id=owner_record_id, demo=owner_demo_mode,
+                )
+                st.session_state.owner_action_notice = (
+                    "success" if status in {"saved", "session_only"} else "warning",
+                    f"Journée enregistrée. Part propriétaire : {money(owner_share)}" if status != "pending" else "Réseau indisponible : réessayez l’enregistrement.",
+                )
+                st.rerun()
 
-    with maintenance_panel:
-        st.markdown("## 🛠️ Entretien")
-        with st.form("owner_maintenance_form"):
-            maintenance_vehicle = st.text_input("Véhicule / matricule", key="owner_maintenance_vehicle")
-            maintenance_type = st.selectbox("Intervention", ["Vidange", "Pneus", "Visite technique", "Autre"])
-            maintenance_last_date = st.date_input("Dernière intervention", value=today, key="owner_maintenance_last_date")
-            maintenance_next_due = st.date_input("Prochaine échéance", value=today + timedelta(days=30), key="owner_maintenance_next_date")
-            maintenance_cost = st.number_input("Coût (MAD)", min_value=0.0, step=50.0, key="owner_maintenance_cost")
-            save_maintenance = st.form_submit_button("Enregistrer l’entretien", type="primary", use_container_width=True)
-        if save_maintenance:
+        comparison_rows = []
+        for driver_id in sorted_driver_ids:
+            profile = driver_profiles[driver_id]
+            today_data = today_by_driver.get(driver_id, {"amount": 0.0, "rides": 0})
+            period_driver_rows = [
+                record for record in period_driver_records
+                if driver_id_for_payload(record.get("payload", {})) == driver_id
+            ]
+            driver_share = sum(float(record["payload"].get("owner_share", 0) or 0) for record in period_driver_rows)
+            driver_paid = sum(
+                float(record["payload"].get("owner_paid", record["payload"].get("owner_share", 0)) or 0)
+                for record in period_driver_rows
+            )
+            comparison_rows.append({
+                "Chauffeur": profile.get("driver", ""), "Véhicule": profile.get("vehicle", ""),
+                "Recette aujourd’hui (MAD)": today_data["amount"], "Courses aujourd’hui": today_data["rides"],
+                "Cette semaine (MAD)": week_by_driver.get(driver_id, 0.0),
+                "Ce mois (MAD)": month_by_driver.get(driver_id, 0.0),
+                "Part propriétaire (MAD)": period_share_by_driver.get(driver_id, 0.0),
+                "Versé (MAD)": driver_paid,
+                "Reste à verser (MAD)": max(0.0, driver_share - driver_paid),
+            })
+        comparison_df = pd.DataFrame(comparison_rows)
+        st.dataframe(comparison_df, hide_index=True, use_container_width=True)
+        export_df = comparison_df.copy()
+        export_df["Période"] = period_label
+        export_df["Recettes totales taxis (MAD)"] = period_revenue
+        export_df["Encaissé propriétaire (MAD)"] = period_owner_paid
+        export_df["Entretien total période (MAD)"] = period_maintenance_cost
+        export_df["Résultat net propriétaire (MAD)"] = net_period
+        export_df["À recevoir (MAD)"] = period_owner_due
+        export_col, whatsapp_col = st.columns(2)
+        with export_col:
+            st.download_button(
+                "Télécharger le bilan CSV", export_df.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"bilan-chauffeurs-{today.isoformat()}.csv", mime="text/csv", use_container_width=True,
+            )
+        with whatsapp_col:
+            whatsapp_text = (
+                f"Bilan TAXIYA — {period_label}\nRecettes taxis (brut) : {money(period_revenue)}\n"
+                f"Encaissé propriétaire : {money(period_owner_paid)}\nEntretien : {money(period_maintenance_cost)}\n"
+                f"Net propriétaire : {money(net_period)}\nPart propriétaire : {money(period_owner_share)}\n"
+                f"À recevoir : {money(period_owner_due)}"
+            )
+            st.link_button("Partager le résumé WhatsApp", f"https://wa.me/?text={quote(whatsapp_text)}", use_container_width=True)
+
+    st.markdown("## 🛠️ Entretien et kilométrage")
+    vehicle_names = sorted({
+        profile.get("vehicle", "").strip() for profile in driver_profiles.values() if profile.get("vehicle", "").strip()
+    } | {
+        record.get("payload", {}).get("vehicle", "").strip() for record in owner_data
+        if record.get("record_type") == "maintenance" and record.get("payload", {}).get("vehicle", "").strip()
+    })
+    vehicle_choice = st.selectbox("Véhicule", ["Saisir un véhicule"] + vehicle_names, key="owner_maintenance_vehicle_choice")
+    if vehicle_choice == "Saisir un véhicule":
+        maintenance_vehicle = st.text_input("Véhicule / matricule", key="owner_maintenance_vehicle_manual").strip()
+    else:
+        maintenance_vehicle = vehicle_choice
+
+    latest_odometer = {}
+    for record in owner_data:
+        payload = record.get("payload", {})
+        if record.get("record_type") not in {"vehicle_odometer", "maintenance"} or not payload.get("vehicle"):
+            continue
+        vehicle_key = payload["vehicle"].strip()
+        mileage = payload.get("current_km")
+        if mileage is None:
+            continue
+        previous = latest_odometer.get(vehicle_key)
+        if previous is None or record.get("created_at", "") >= previous["created_at"]:
+            latest_odometer[vehicle_key] = {"current_km": int(mileage), "created_at": record.get("created_at", "")}
+
+    maintenance_type = st.selectbox(
+        "Intervention",
+        ["Vidange", "Pneus", "Freins", "Visite technique / contrôle", "Assurance", "Carte grise / agrément", "Autre"],
+        key="owner_maintenance_type",
+    )
+    with st.form("owner_maintenance_form"):
+        maintenance_last_date = st.date_input("Date de la dernière intervention", value=today, key="owner_maintenance_last_date")
+        maintenance_next_due = st.date_input("Prochaine échéance (date)", value=today + timedelta(days=30), key="owner_maintenance_next_date")
+        maintenance_current_km = st.number_input(
+            "Kilométrage actuel", min_value=0, step=1000,
+            value=latest_odometer.get(maintenance_vehicle, {}).get("current_km", 0),
+            key=f"owner_maintenance_current_km_{uuid.uuid5(uuid.NAMESPACE_URL, maintenance_vehicle or 'vehicle').hex[:10]}",
+        )
+        maintenance_interval_km = st.number_input(
+            "Intervalle avant prochain entretien (km)", min_value=0, step=1000,
+            value=10000 if maintenance_type == "Vidange" else 0,
+            key=f"owner_maintenance_interval_km_{maintenance_type}",
+            help="Pour une vidange, choisissez souvent 8 000 ou 10 000 km selon le véhicule.",
+        )
+        maintenance_cost = st.number_input("Coût (MAD)", min_value=0.0, step=50.0, key="owner_maintenance_cost")
+        save_maintenance = st.form_submit_button("Enregistrer l’entretien", type="primary", use_container_width=True)
+    if save_maintenance:
+        if not maintenance_vehicle:
+            st.warning("Choisissez ou renseignez le véhicule.")
+        else:
+            next_km = int(maintenance_current_km + maintenance_interval_km) if maintenance_interval_km else 0
             status = record_owner_action(
                 "maintenance",
                 {
-                    "vehicle": maintenance_vehicle.strip(),
-                    "maintenance": maintenance_type,
-                    "last_date": maintenance_last_date.isoformat(),
-                    "next_due": maintenance_next_due.isoformat(),
-                    "cost": float(maintenance_cost),
+                    "vehicle": maintenance_vehicle, "maintenance": maintenance_type,
+                    "last_date": maintenance_last_date.isoformat(), "next_due": maintenance_next_due.isoformat(),
+                    "cost": float(maintenance_cost), "current_km": int(maintenance_current_km),
+                    "interval_km": int(maintenance_interval_km), "next_due_km": next_km,
                 },
+                demo=owner_demo_mode,
             )
-            if status == "saved":
-                st.session_state.owner_action_notice = ("success", "Entretien enregistré.")
-            elif status == "pending":
-                st.session_state.owner_action_notice = ("warning", "Réseau indisponible : l’entretien reste en attente de synchronisation.")
+            if status in {"saved", "session_only"}:
+                st.session_state.owner_action_notice = ("success", f"Entretien enregistré. Prochaine alerte à {next_km:,} km." if next_km else "Entretien enregistré.")
             else:
-                st.session_state.owner_action_notice = ("info", "Entretien conservé dans cette session. Configurez Supabase pour le garder après déconnexion.")
+                st.session_state.owner_action_notice = ("warning", "Réseau indisponible : réessayez l’enregistrement.")
             st.rerun()
 
-        if maintenance_due:
-            st.markdown("### Échéances proches")
-            for due_date, payload in sorted(maintenance_due, key=lambda item: item[0])[:5]:
-                st.markdown(
-                    f"- **{html.escape(payload.get('maintenance', 'Entretien'))}** · "
-                    f"{html.escape(payload.get('vehicle') or 'Véhicule à préciser')} · "
-                    f"{due_date.strftime('%d/%m/%Y')}"
+    if vehicle_names:
+        with st.expander("Actualiser le kilométrage d’un véhicule"):
+            with st.form("owner_odometer_form"):
+                odometer_vehicle = st.selectbox("Véhicule", vehicle_names, key="owner_odometer_vehicle")
+                odometer_value = st.number_input(
+                    "Kilométrage actuel", min_value=0, step=1000,
+                    value=latest_odometer.get(odometer_vehicle, {}).get("current_km", 0),
+                    key=f"owner_odometer_value_{uuid.uuid5(uuid.NAMESPACE_URL, 'odo:' + odometer_vehicle).hex[:10]}",
                 )
-        elif any(record.get("record_type") == "maintenance" for record in st.session_state.owner_records):
-            st.success("Aucune échéance dans les 30 prochains jours.")
+                save_odometer = st.form_submit_button("Mettre à jour le kilométrage", use_container_width=True)
+            if save_odometer:
+                profile_for_vehicle = next((profile for profile in driver_profiles.values() if profile.get("vehicle") == odometer_vehicle), {})
+                status = record_owner_action(
+                    "vehicle_odometer",
+                    {"vehicle": odometer_vehicle, "driver_id": profile_for_vehicle.get("driver_id"),
+                     "driver": profile_for_vehicle.get("driver", ""), "current_km": int(odometer_value)},
+                    demo=owner_demo_mode,
+                )
+                st.session_state.owner_action_notice = (
+                    "success" if status in {"saved", "session_only"} else "warning",
+                    "Kilométrage mis à jour." if status != "pending" else "Réseau indisponible : réessayez plus tard.",
+                )
+                st.rerun()
+
+    maintenance_by_vehicle = {}
+    for record in maintenance_records:
+        vehicle = record.get("payload", {}).get("vehicle", "").strip()
+        if vehicle:
+            maintenance_by_vehicle.setdefault(vehicle, []).append(record)
+    alerts = []
+    maintenance_schedule = {}
+    for vehicle, records in maintenance_by_vehicle.items():
+        latest = max(records, key=lambda item: item.get("created_at", ""))
+        payload = latest.get("payload", {})
+        due_date = None
+        if payload.get("next_due"):
+            try:
+                due_date = datetime.strptime(payload["next_due"], "%Y-%m-%d").date()
+            except ValueError:
+                due_date = None
+        current_km = latest_odometer.get(vehicle, {}).get("current_km", payload.get("current_km"))
+        next_due_km = int(payload.get("next_due_km", 0) or 0)
+        km_left = next_due_km - int(current_km) if next_due_km and current_km is not None else None
+        maintenance_schedule[vehicle] = {
+            "maintenance": payload.get("maintenance", "Entretien"), "due_date": due_date,
+            "current_km": current_km, "next_due_km": next_due_km, "km_left": km_left,
+        }
+        date_near = due_date is not None and due_date <= today + timedelta(days=30)
+        km_near = km_left is not None and km_left <= 500
+        if date_near or km_near:
+            overdue = (due_date is not None and due_date <= today) or (km_left is not None and km_left <= 0)
+            alerts.append({"vehicle": vehicle, "maintenance": payload.get("maintenance", "Entretien"),
+                           "due_date": due_date, "km_left": km_left, "overdue": overdue})
+    if alerts:
+        st.markdown("### ⚠️ Entretiens à surveiller")
+        for alert in sorted(alerts, key=lambda item: not item["overdue"]):
+            message_parts = [f"**{html.escape(alert['vehicle'])}** · {html.escape(alert['maintenance'])}"]
+            if alert["due_date"]:
+                message_parts.append(f"date {alert['due_date'].strftime('%d/%m/%Y')}")
+            if alert["km_left"] is not None:
+                message_parts.append(f"prochain à {maintenance_schedule[alert['vehicle']]['next_due_km']:,} km ({alert['km_left']:,} restants)")
+            (st.error if alert["overdue"] else st.warning)(" · ".join(message_parts))
+    elif maintenance_records:
+        st.success("Aucune échéance proche.")
+
+    total_cost_by_vehicle = {}
+    period_cost_by_vehicle = {}
+    for record in maintenance_records:
+        payload = record.get("payload", {})
+        vehicle = payload.get("vehicle", "Véhicule à préciser")
+        cost = float(payload.get("cost", 0) or 0)
+        total_cost_by_vehicle[vehicle] = total_cost_by_vehicle.get(vehicle, 0.0) + cost
+    for record in period_maintenance_records:
+        payload = record.get("payload", {})
+        vehicle = payload.get("vehicle", "Véhicule à préciser")
+        cost = float(payload.get("cost", 0) or 0)
+        period_cost_by_vehicle[vehicle] = period_cost_by_vehicle.get(vehicle, 0.0) + cost
+    if total_cost_by_vehicle:
+        st.markdown("### Coût d’entretien par véhicule")
+        maintenance_cost_df = pd.DataFrame([
+            {
+                "Véhicule": vehicle,
+                "Intervention": maintenance_schedule.get(vehicle, {}).get("maintenance", "—"),
+                "Km actuel": maintenance_schedule.get(vehicle, {}).get("current_km") or "—",
+                "Prochain entretien (km)": maintenance_schedule.get(vehicle, {}).get("next_due_km") or "—",
+                "Échéance": maintenance_schedule.get(vehicle, {}).get("due_date").strftime("%d/%m/%Y")
+                if maintenance_schedule.get(vehicle, {}).get("due_date") else "—",
+                "Cumul entretien (MAD)": total,
+                f"Période · {period_label} (MAD)": period_cost_by_vehicle.get(vehicle, 0.0),
+            }
+            for vehicle, total in sorted(total_cost_by_vehicle.items())
+        ])
+        st.dataframe(maintenance_cost_df, hide_index=True, use_container_width=True)
 
     unsaved_owner_records = [record for record in st.session_state.owner_records if not record.get("saved")]
-    if unsaved_owner_records and supabase_storage_configured():
-        if st.button(f"☁️ Synchroniser {len(unsaved_owner_records)} donnée(s)", key="sync_owner_records", type="primary"):
+    if unsaved_owner_records and supabase_storage_configured() and is_real_user:
+        if st.button(f"Réessayer l’envoi ({len(unsaved_owner_records)})", key="sync_owner_records", type="primary"):
             try:
                 for record in unsaved_owner_records:
                     save_owner_record_cloud(record)
                     record["saved"] = True
             except requests.RequestException:
-                st.warning("Certaines données restent en attente. Réessayez quand le réseau revient.")
+                st.warning("Réseau indisponible : certaines données restent à envoyer.")
             else:
-                st.success("Les données propriétaire sont sauvegardées.")
-    if not supabase_storage_configured():
-        st.caption("Les données restent dans cette session sans Supabase configuré.")
+                st.success("Les données sont enregistrées.")
+    elif not owner_demo_mode and not supabase_storage_configured():
+        st.caption("Pour retrouver vos données après déconnexion, configurez Supabase dans les paramètres du projet.")

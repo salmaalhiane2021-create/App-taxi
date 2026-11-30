@@ -49,7 +49,7 @@ api_key_secret = "..."
 verify_service_sid = "VA..."
 ```
 
-Le chauffeur saisit son numéro au format international (un numéro marocain commençant par `06` ou `07` est converti automatiquement), reçoit un code à usage unique, puis accède à l’application sans formulaire d’inscription. L’envoi des SMS dépend du compte Twilio, de ses tarifs et de ses limites. Sans fournisseur d’identité configuré, l’application garde l’accès de démonstration.
+Le chauffeur saisit son numéro au format international (un numéro marocain commençant par `06` ou `07` est converti automatiquement), reçoit un code à usage unique, puis accède à l’application sans formulaire d’inscription. L’envoi des SMS dépend du compte Twilio, de ses tarifs et de ses limites. Sans fournisseur d’identité configuré, l’accès de démonstration demande aussi un numéro, mais celui-ci n’est pas vérifié par SMS.
 
 ### Sauvegarde des courses et dépenses
 

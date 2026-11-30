@@ -18,6 +18,36 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+selected_mode_for_style = st.session_state.get("app_mode", "🧳 Voyageur")
+driver_night_mode = selected_mode_for_style == "🚕 Chauffeur" and st.session_state.get("driver_night_mode", True)
+DRIVER_DARK_CSS = """
+[data-testid="stAppViewContainer"], [data-testid="stHeader"],
+[data-testid="stSidebar"], [data-testid="stSidebarContent"], .stApp {
+    background:#101820 !important; color:#fff !important;
+}
+[data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] *,
+[data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *,
+[data-testid="stMetricValue"], [data-testid="stMetricLabel"] { color:#fff !important; }
+.hero p, .eyebrow, .fine, .metric-label, .metric-note, .stop small { color:#e7edf2 !important; }
+.card, .receipt { background:#19232d !important; color:#fff !important; border-color:#d9e2ec !important; }
+input, textarea, [data-baseweb="input"] > div, [data-baseweb="select"] > div,
+[data-baseweb="popover"], [data-baseweb="menu"] {
+    background:#263441 !important; color:#fff !important;
+}
+[data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#fff !important; }
+[data-testid="stAlert"] { background:#263441 !important; color:#fff !important; border-color:#d9e2ec !important; }
+div.stButton > button, [data-testid="stFormSubmitButton"] button {
+    min-height:4.2rem !important; font-size:1.2rem !important; font-weight:800 !important;
+    border-radius:14px !important; border:2px solid #f5c542 !important;
+    background:#f5c542 !important; color:#111 !important; -webkit-text-fill-color:#111 !important;
+}
+div.stButton > button *, [data-testid="stFormSubmitButton"] button * {
+    color:#111 !important; -webkit-text-fill-color:#111 !important;
+}
+[data-testid="stToggle"] label { color:#fff !important; }
+hr { border-color:#667788 !important; }
+"""
+
 st.markdown(
     """
     <style>
@@ -64,6 +94,8 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
+if driver_night_mode:
+    st.markdown(f"<style>{DRIVER_DARK_CSS}</style>", unsafe_allow_html=True)
 
 
 RATES = {
@@ -206,6 +238,7 @@ class TranslationUnavailable(Exception):
     pass
 
 
+@st.cache_data(ttl=1800, max_entries=256, show_spinner=False)
 def translate_darija_text(text, target_language):
     """Essaie plusieurs fournisseurs afin d’éviter un blocage sur un quota partagé."""
     if len(text.encode("utf-8")) > 500:
@@ -335,6 +368,9 @@ if "rides" not in st.session_state:
     st.session_state.rides = 1
 if "reviews" not in st.session_state:
     st.session_state.reviews = []
+if "driver_voice_entries" not in st.session_state:
+    st.session_state.driver_voice_entries = []
+st.session_state.setdefault("driver_night_mode", True)
 
 
 # Écran de connexion avant l'affichage des espaces.
@@ -369,7 +405,14 @@ with st.sidebar:
         st.session_state.demo_access = False
         st.rerun()
     st.divider()
-    mode = st.radio("Choisir l’espace", ["🧳 Voyageur", "🚕 Chauffeur", "🏨 Partenaires"], label_visibility="collapsed")
+    mode = st.radio(
+        "Choisir l’espace",
+        ["🧳 Voyageur", "🚕 Chauffeur", "🏨 Partenaires"],
+        label_visibility="collapsed",
+        key="app_mode",
+    )
+    if mode == "🚕 Chauffeur":
+        st.toggle("🌙 الوضع الليلي · Mode nuit", key="driver_night_mode")
 
 
 if mode == "🧳 Voyageur":
@@ -530,9 +573,71 @@ if mode == "🧳 Voyageur":
         st.caption("Avis de démonstration : ils sont conservés uniquement pendant cette session.")
 
 elif mode == "🚕 Chauffeur":
-    header("", "Mon tableau de bord", "Appuyez sur Lecture pour écouter.")
-    available = st.toggle("🟢 Je suis disponible pour une course", value=True, key="driver_available")
-    st.markdown(f"### {'✅ Disponible' if available else '⏸️ En pause'}")
+    header("", "لوحة السائق · Chauffeur", "تكلم بدل ما تكتب · Parlez au lieu d’écrire.")
+    available = st.toggle("🟢 أنا متاح · Disponible pour une course", value=True, key="driver_available")
+    st.markdown(f"### {'✅ متاح · Disponible' if available else '⏸️ مرتاح · En pause'}")
+
+    st.markdown("## 🎙️ قول شنو بغيتي · Dicter une commande")
+    with st.form("driver_voice_command_form"):
+        voice_command_type = st.selectbox(
+            "اختار الأمر · Choisir",
+            ["📍 Destination · الوجهة", "🚕 Course · رحلة", "💸 Dépense · مصروف"],
+        )
+        voice_command_audio = st.audio_input(
+            "سجّل صوتك · Enregistrer une phrase courte",
+            sample_rate=16000,
+            key="driver_voice_command_audio",
+        )
+        save_voice_command = st.form_submit_button(
+            "🎙️ Enregistrer la commande · سجل الأمر",
+            type="primary",
+            use_container_width=True,
+        )
+
+    if save_voice_command:
+        if voice_command_audio is None:
+            st.warning("سجّل صوتك أولا · Enregistrez une phrase d’abord.")
+        else:
+            with st.spinner("كنسمع · Reconnaissance vocale…"):
+                try:
+                    command_text = transcribe_darija_audio(voice_command_audio)
+                except sr.UnknownValueError:
+                    st.warning("ما فهمتش الكلام · La phrase n’a pas été comprise. Réessayez près du téléphone.")
+                except sr.RequestError:
+                    st.error("التعرف على الصوت غير متوفر · Reconnaissance vocale indisponible.")
+                else:
+                    command_kind = voice_command_type.split(" · ", 1)[0]
+                    voice_entry = {
+                        "kind": command_kind,
+                        "text": command_text,
+                        "time": datetime.now().astimezone().strftime("%H:%M"),
+                    }
+                    st.session_state.driver_voice_entries.append(voice_entry)
+                    st.session_state.driver_voice_entries = st.session_state.driver_voice_entries[-30:]
+                    if command_kind.startswith("📍"):
+                        st.session_state.driver_destination = command_text
+                    st.session_state.driver_last_voice_saved = True
+                    st.rerun()
+
+    if st.session_state.get("driver_last_voice_saved"):
+        st.success("تسجلات · Commande enregistrée.")
+        st.session_state.driver_last_voice_saved = False
+    if st.session_state.get("driver_destination"):
+        st.markdown(
+            f"<div class='card' style='font-size:1.25rem'>📍 الوجهة · Destination : "
+            f"{html.escape(st.session_state.driver_destination)}</div>",
+            unsafe_allow_html=True,
+        )
+    if st.session_state.driver_voice_entries:
+        last_voice_entry = st.session_state.driver_voice_entries[-1]
+        st.caption(
+            f"Dernière commande · {last_voice_entry['kind']} · {last_voice_entry['time']}"
+        )
+        st.markdown(
+            f"<div class='card' style='font-size:1.1rem'>{html.escape(last_voice_entry['text'])}</div>",
+            unsafe_allow_html=True,
+        )
+
     st.write("")
     left_driver, right_driver = st.columns(2, gap="large")
     with left_driver:

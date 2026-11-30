@@ -936,6 +936,7 @@ with st.sidebar:
             st.session_state.owner_records = []
             st.session_state.owner_demo_records = []
             st.session_state.pop("owner_demo_mode", None)
+            st.session_state.pop("owner_data_source", None)
             st.session_state.driver_grand_departures = []
             st.session_state.driver_pending_audio = None
             st.session_state.driver_pending_kind = None
@@ -962,6 +963,7 @@ with st.sidebar:
             st.session_state.owner_records = []
             st.session_state.owner_demo_records = []
             st.session_state.pop("owner_demo_mode", None)
+            st.session_state.pop("owner_data_source", None)
             st.session_state.driver_grand_departures = []
             st.session_state.driver_pending_audio = None
             st.session_state.driver_pending_kind = None
@@ -989,12 +991,12 @@ with st.sidebar:
 
 
 if mode == "🧳 Voyageur":
-    header("", "Réserver un taxi", "Choisissez le trajet, le véhicule et le nombre de voyageurs.")
+    header("", "Réserver un taxi", "1. Choisissez le trajet. 2. Indiquez le taxi et les voyageurs. 3. Vérifiez le prix.")
 
     st.write("")
     left, right = st.columns([1.12, .88], gap="large")
     with left:
-        st.markdown('<div class="card-title">Votre trajet</div>', unsafe_allow_html=True)
+        st.markdown('<div class="card-title">1 · Votre trajet</div>', unsafe_allow_html=True)
         try:
             city_data = load_cities()
             city_source_note = ""
@@ -1050,7 +1052,7 @@ if mode == "🧳 Voyageur":
         fx_fare = fare_mad / RATES[currency]
         st.markdown(
             f'<div class="card" style="margin:.8rem 0">'
-            f'<div class="metric-label">🚕 Compteur estimatif · {taxi_type}</div>'
+            f'<div class="metric-label">🚕 Prix estimé · {taxi_type}</div>'
             f'<div class="fare">{money(fx_fare, currency)}</div>'
             f'<div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min</div>'
             f'<div class="fine">{passenger_count} voyageur(s)</div></div>',
@@ -1058,9 +1060,9 @@ if mode == "🧳 Voyageur":
         )
         if city_source_note:
             st.caption(city_source_note)
-        st.caption("Compteur simulé selon le trajet et le type de taxi. Le tarif réel est à confirmer avec le chauffeur; les places affichées sont indicatives.")
+        st.caption("Le prix est une estimation. Confirmez le tarif avec le chauffeur avant de partir.")
         st.write("")
-        if st.button("Réserver ce taxi", type="primary", use_container_width=True):
+        if st.button("Confirmer ma demande", type="primary", use_container_width=True):
             now = datetime.now().astimezone()
             st.session_state.receipt = {
                 "id": "TX-" + uuid.uuid4().hex[:8].upper(),
@@ -1080,14 +1082,14 @@ if mode == "🧳 Voyageur":
             st.session_state.rides += 1
             st.rerun()
     with right:
-        st.markdown('<div class="card-title">Carte</div>', unsafe_allow_html=True)
-        st.caption("La carte indique les villes. Les points sélectionnés sont affichés dans le reçu.")
-        coords = pd.DataFrame({
-            "latitude": [origin["lat"], destination["lat"]],
-            "longitude": [origin["lon"], destination["lon"]],
-        })
-        st.map(coords, color="#111111", size=110, use_container_width=True)
-        st.markdown(f"<div class='fine'>📍 <b>{origin['name']}</b>　→　🏁 <b>{destination['name']}</b></div>", unsafe_allow_html=True)
+        with st.expander("Voir la carte du trajet"):
+            st.caption("Repère les villes de départ et d’arrivée.")
+            coords = pd.DataFrame({
+                "latitude": [origin["lat"], destination["lat"]],
+                "longitude": [origin["lon"], destination["lon"]],
+            })
+            st.map(coords, color="#111111", size=110, use_container_width=True)
+            st.markdown(f"<div class='fine'>📍 <b>{origin['name']}</b> → 🏁 <b>{destination['name']}</b></div>", unsafe_allow_html=True)
 
     receipt = st.session_state.receipt
     if receipt:
@@ -1634,12 +1636,12 @@ elif mode == "🚕 Chauffeur":
             st.code(st.session_state.driver_translation_tech_error)
 
 elif mode == "🏨 Partenaires":
-    header("", "Pré-réserver un transfert", "")
+    header("", "Organiser un transfert", "Choisissez l’établissement, le trajet et le nombre de voyageurs.")
     hotel = st.selectbox("Établissement", ["Hôtel Atlas · Casablanca", "Riad Medina · Casablanca", "Hôtel partenaire · Centre-ville", "Autre partenaire"])
     transfer = st.selectbox("Trajet", ["Aéroport Mohammed V → Hôtel", "Hôtel → Stade Mohammed V", "Hôtel → Gare Casa-Voyageurs"])
     guest_count = st.number_input("Nombre de voyageurs", min_value=1, max_value=8, value=2)
     travel_date = st.date_input("Date")
-    if st.button("Pré-réserver", type="primary", use_container_width=True):
+    if st.button("Envoyer la demande", type="primary", use_container_width=True):
         st.success(f"Demande simulée · {hotel} · {transfer} · {travel_date.strftime('%d/%m/%Y')} · {guest_count} voyageur(s).")
 
 else:
@@ -1670,18 +1672,22 @@ else:
         notice_type, notice_text = owner_notice
         getattr(st, notice_type)(notice_text)
 
-    owner_demo_mode = st.toggle(
-        "Mode exemple · données fictives (jamais sauvegardées)",
-        value=not is_real_user,
-        key="owner_demo_mode",
+    owner_data_view = st.radio(
+        "Quelles données afficher ?",
+        ["Mes données", "Exemple"],
+        index=0 if is_real_user else 1,
+        horizontal=True,
+        format_func=lambda value: "Mes données enregistrées" if value == "Mes données" else "Exemple fictif",
+        key="owner_data_source",
     )
+    owner_demo_mode = owner_data_view == "Exemple"
     if owner_demo_mode and not st.session_state.owner_demo_records:
         st.session_state.owner_demo_records = build_owner_demo_records(today, st.session_state.get("active_user_id", "exemple"))
     owner_data = st.session_state.owner_demo_records if owner_demo_mode else st.session_state.owner_records
     if owner_demo_mode:
-        st.info("Vous consultez des données d’exemple. Les changements faits ici ne sont pas envoyés sur Supabase.")
+        st.info("Exemple fictif : vous pouvez essayer les écrans sans toucher à vos données enregistrées.")
     elif not is_real_user:
-        st.info("Mode local : les données restent dans cette session.")
+        st.info("Vos saisies restent dans cette session tant que la sauvegarde sécurisée n’est pas activée.")
 
     period_label = st.selectbox("Période du bilan", ["Aujourd’hui", "Cette semaine", "Ce mois"], key="owner_period")
     if period_label == "Aujourd’hui":
@@ -1743,12 +1749,15 @@ else:
     )
     period_owner_due = max(0.0, period_owner_share - period_owner_paid)
     net_period = period_owner_paid - period_maintenance_cost
-    summary_cols = st.columns(5)
-    summary_cols[0].metric("Recettes taxis (brut)", money(period_revenue))
-    summary_cols[1].metric("Encaissé propriétaire", money(period_owner_paid))
-    summary_cols[2].metric("Frais d’entretien", money(period_maintenance_cost))
-    summary_cols[3].metric("Résultat net propriétaire", money(net_period))
-    summary_cols[4].metric("À recevoir", money(period_owner_due))
+    summary_cols = st.columns(4)
+    summary_cols[0].metric("Recettes brutes des taxis", money(period_revenue))
+    summary_cols[1].metric("Reçu par le propriétaire", money(period_owner_paid))
+    summary_cols[2].metric("Dépenses d’entretien", money(period_maintenance_cost))
+    summary_cols[3].metric("Net propriétaire", money(net_period))
+    st.caption(
+        f"Part prévue : {money(period_owner_share)} · À recevoir : {money(period_owner_due)}. "
+        "Le net correspond au montant reçu par le propriétaire moins l’entretien."
+    )
 
     def driver_id_for_payload(payload):
         name = payload.get("driver", "").strip()
@@ -1778,6 +1787,7 @@ else:
             period_share_by_driver[driver_id] = period_share_by_driver.get(driver_id, 0.0) + float(payload.get("owner_share", 0) or 0)
 
     st.markdown("## 👥 Chauffeurs et recettes")
+    st.caption("Ajoutez chaque chauffeur une fois, puis choisissez son nom pour enregistrer sa journée.")
     with st.expander("＋ Ajouter un chauffeur", expanded=not bool(driver_profiles)):
         settlement_type = st.selectbox(
             "Accord propriétaire / chauffeur",
@@ -1909,6 +1919,7 @@ else:
             st.link_button("Partager le résumé WhatsApp", f"https://wa.me/?text={quote(whatsapp_text)}", use_container_width=True)
 
     st.markdown("## 🛠️ Entretien et kilométrage")
+    st.caption("Choisissez la voiture, notez le kilométrage et la prochaine date ou distance d’entretien.")
     vehicle_names = sorted({
         profile.get("vehicle", "").strip() for profile in driver_profiles.values() if profile.get("vehicle", "").strip()
     } | {

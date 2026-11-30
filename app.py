@@ -3,7 +3,7 @@ import math
 import html
 import io
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import requests
@@ -174,6 +174,14 @@ GRAND_TAXI_LINES = [
     "Casablanca ↔ Rabat", "Rabat ↔ Kénitra", "Tanger ↔ Tétouan",
     "Fès ↔ Meknès", "Marrakech ↔ Essaouira", "Autre ligne fixe",
 ]
+
+DRIVER_EXPENSES = {
+    "fuel_diesel": "Gasoil · مازوط",
+    "fuel_petrol": "Essence · ليسانس",
+    "wash": "Lavage · الغسيل",
+    "repair": "Réparation · تصليح",
+    "other": "Autre · مصروف آخر",
+}
 
 
 def points_for_city(city_name):
@@ -401,6 +409,80 @@ def load_owner_records_cloud(user_id):
     ]
 
 
+def save_driver_finance_cloud(record):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.post(
+        f"{project_url}/rest/v1/driver_finance",
+        params={"on_conflict": "id"},
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        },
+        json={
+            "id": record["id"],
+            "user_id": record["user_id"],
+            "record_type": record["record_type"],
+            "category": record["category"],
+            "amount": record["amount"],
+            "day": record["day"],
+            "note": record["note"],
+            "created_at": record["created_at"],
+        },
+        timeout=8,
+    )
+    response.raise_for_status()
+
+
+def load_driver_finance_cloud(user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.get(
+        f"{project_url}/rest/v1/driver_finance",
+        params={
+            "select": "id,user_id,record_type,category,amount,day,note,created_at",
+            "user_id": f"eq.{user_id}",
+            "order": "created_at.desc",
+            "limit": "200",
+        },
+        headers={"apikey": secret_key},
+        timeout=8,
+    )
+    response.raise_for_status()
+    return [{**row, "saved": True} for row in reversed(response.json())]
+
+
+def record_driver_finance(record_type, category, amount, day, note="", record_id=None):
+    record = {
+        "id": record_id or uuid.uuid4().hex,
+        "user_id": st.session_state.get("active_user_id", ""),
+        "record_type": record_type,
+        "category": category,
+        "amount": float(amount),
+        "day": day,
+        "note": note.strip(),
+        "created_at": datetime.now().astimezone().isoformat(),
+        "saved": False,
+    }
+    existing_index = next(
+        (index for index, item in enumerate(st.session_state.driver_finance_records) if item["id"] == record["id"]),
+        None,
+    )
+    if existing_index is None:
+        st.session_state.driver_finance_records.append(record)
+    else:
+        st.session_state.driver_finance_records[existing_index] = record
+    if supabase_storage_configured() and st.session_state.get("is_real_user", False):
+        try:
+            save_driver_finance_cloud(record)
+            record["saved"] = True
+            return "saved"
+        except requests.RequestException:
+            return "pending"
+    return "session_only"
+
+
 def record_owner_action(record_type, payload, record_id=None):
     record = {
         "id": record_id or uuid.uuid4().hex,
@@ -607,6 +689,10 @@ if "reviews" not in st.session_state:
     st.session_state.reviews = []
 if "driver_voice_entries" not in st.session_state:
     st.session_state.driver_voice_entries = []
+if "driver_finance_records" not in st.session_state:
+    st.session_state.driver_finance_records = []
+if "ride_reports" not in st.session_state:
+    st.session_state.ride_reports = []
 if "owner_records" not in st.session_state:
     st.session_state.owner_records = []
 if "driver_grand_departures" not in st.session_state:
@@ -728,12 +814,15 @@ with st.sidebar:
             st.session_state.pop("verified_phone", None)
             st.session_state.pop("active_user_id", None)
             st.session_state.driver_voice_entries = []
+            st.session_state.driver_finance_records = []
             st.session_state.owner_records = []
             st.session_state.driver_grand_departures = []
             st.session_state.driver_pending_audio = None
             st.session_state.driver_pending_kind = None
             st.session_state.driver_history_loaded = False
             st.session_state.driver_history_attempted = False
+            st.session_state.driver_finance_loaded = False
+            st.session_state.driver_finance_attempted = False
             st.session_state.owner_history_loaded = False
             st.session_state.owner_history_attempted = False
             st.session_state.pop("driver_destination", None)
@@ -757,6 +846,12 @@ with st.sidebar:
         ["🧳 Voyageur", "🚕 Chauffeur", "🧾 Propriétaire", "🏨 Partenaires"],
         label_visibility="collapsed",
         key="app_mode",
+        format_func=lambda item: {
+            "🧳 Voyageur": "🧳 Voyageur · المسافر",
+            "🚕 Chauffeur": "🚕 Chauffeur · السائق",
+            "🧾 Propriétaire": "🧾 Propriétaire · مول الطوموبيل",
+            "🏨 Partenaires": "🏨 Partenaires · الشركاء",
+        }[item],
     )
     if mode == "🚕 Chauffeur":
         st.toggle("🌙 الوضع الليلي · Mode nuit", key="driver_night_mode")
@@ -820,7 +915,7 @@ if mode == "🧳 Voyageur":
         with c1:
             currency = st.selectbox("Afficher le prix en", currencies, format_func=lambda c: f"{c} · {CURRENCY_NAMES[c]}")
         with c2:
-            payment = st.selectbox("Moyen de paiement", ["Carte bancaire", "Apple Pay / Google Pay", "Portefeuille mobile"])
+            payment = st.selectbox("Moyen de paiement", ["Espèces · Cash", "Carte bancaire", "Apple Pay / Google Pay", "Portefeuille mobile"])
         fx_fare = fare_mad / RATES[currency]
         st.markdown(
             f'<div class="card" style="margin:.8rem 0">'
@@ -919,6 +1014,26 @@ if mode == "🧳 Voyageur":
                 st.rerun()
         st.caption("Avis de démonstration : ils sont conservés uniquement pendant cette session.")
 
+        if st.session_state.get("last_report_id") != receipt["id"]:
+            with st.form(f"traveller_report_{receipt['id']}"):
+                st.markdown("### Signaler un problème · بلّغ على مشكل")
+                report_kind = st.selectbox(
+                    "Motif · السبب",
+                    ["Retard · تأخير", "Prix · الثمن", "Conduite · السياقة", "Sécurité · السلامة", "Autre · شي حاجة أخرى"],
+                    key=f"traveller_report_kind_{receipt['id']}",
+                )
+                report_note = st.text_input("Détail (facultatif) · شرح صغير", max_chars=240, key=f"traveller_report_note_{receipt['id']}")
+                report_submit = st.form_submit_button("Envoyer le signalement · صيفط البلاغ")
+            if report_submit:
+                st.session_state.ride_reports.append({
+                    "ride_id": receipt["id"], "by": "traveller", "kind": report_kind,
+                    "note": report_note.strip(), "created_at": datetime.now().astimezone().isoformat(),
+                })
+                st.session_state.last_report_id = receipt["id"]
+                st.rerun()
+        else:
+            st.success("Signalement enregistré · البلاغ تسجل")
+
 elif mode == "🚕 Chauffeur":
     if is_real_user and supabase_storage_configured() and not st.session_state.get("driver_history_loaded"):
         if not st.session_state.get("driver_history_attempted"):
@@ -939,6 +1054,27 @@ elif mode == "🚕 Chauffeur":
             if st.button("🔁 Recharger l’historique", key="retry_driver_history"):
                 st.session_state.driver_history_attempted = False
                 st.rerun()
+
+    finance_user_id = st.session_state.get("active_user_id", "demo")
+    if st.session_state.get("driver_finance_user_id") != finance_user_id:
+        st.session_state.driver_finance_records = []
+        st.session_state.driver_finance_user_id = finance_user_id
+        st.session_state.driver_finance_loaded = False
+        st.session_state.driver_finance_attempted = False
+        st.session_state.driver_finance_unavailable = False
+    if is_real_user and supabase_storage_configured() and not st.session_state.get("driver_finance_loaded"):
+        if not st.session_state.get("driver_finance_attempted"):
+            st.session_state.driver_finance_attempted = True
+            try:
+                cloud_finance = load_driver_finance_cloud(finance_user_id)
+            except (requests.RequestException, ValueError, KeyError, TypeError):
+                st.session_state.driver_finance_unavailable = True
+            else:
+                queued = [record for record in st.session_state.driver_finance_records if not record.get("saved")]
+                queued_ids = {record["id"] for record in queued}
+                st.session_state.driver_finance_records = [record for record in cloud_finance if record["id"] not in queued_ids] + queued
+                st.session_state.driver_finance_loaded = True
+                st.session_state.driver_finance_unavailable = False
 
     header("", "لوحة السائق · Chauffeur", "تكلم بدل ما تكتب · Parlez au lieu d’écrire.")
     available = st.toggle("🟢 أنا متاح · Disponible pour une course", value=True, key="driver_available")
@@ -1041,6 +1177,99 @@ elif mode == "🚕 Chauffeur":
                     )
         st.caption("Les lignes et tarifs sont à confirmer localement. La capacité dépend du véhicule; aucune place n’est publiée en direct aux voyageurs.")
 
+    st.markdown("## 💰 فلوس اليوم · Recette et dépenses du jour")
+    today_iso = date.today().isoformat()
+    today_finance = [record for record in st.session_state.driver_finance_records if record.get("day") == today_iso]
+    gross_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue")
+    expenses_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "expense")
+    cash_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue" and record["category"] == "cash")
+    net_today = gross_today - expenses_today
+    finance_cols = st.columns(3)
+    finance_cols[0].metric("Recette brute · المداخيل", money(gross_today), f"Espèces · كاش : {money(cash_today)}")
+    finance_cols[1].metric("Dépenses · المصاريف", money(expenses_today))
+    finance_cols[2].metric("Reste en poche · الصافي", money(net_today))
+
+    with st.expander("➕ Ajouter une recette · زيد المدخول", expanded=False):
+        with st.form("driver_add_revenue_form"):
+            rev_col1, rev_col2 = st.columns(2)
+            with rev_col1:
+                revenue_amount = st.number_input("Montant reçu (MAD) · شحال خديتي؟", min_value=0.0, step=10.0, key="driver_revenue_amount")
+            with rev_col2:
+                revenue_method = st.selectbox("Paiement · كيفاش خلص؟", ["cash", "digital"], format_func=lambda value: "Espèces · كاش" if value == "cash" else "Carte/mobile · كارت/تليفون", key="driver_revenue_method")
+            revenue_note = st.text_input("Note (facultatif) · ملاحظة", max_chars=100, key="driver_revenue_note")
+            save_revenue = st.form_submit_button("Enregistrer la recette · سجل المدخول", type="primary", use_container_width=True)
+        if save_revenue:
+            if revenue_amount <= 0:
+                st.warning("Saisissez un montant supérieur à zéro · دخل مبلغ صحيح.")
+            else:
+                record_status = record_driver_finance("revenue", revenue_method, revenue_amount, today_iso, revenue_note)
+                st.session_state.driver_finance_notice = ("Recette enregistrée · المدخول تسجل", record_status)
+                st.rerun()
+
+    with st.expander("⚡ Ajouter une dépense · زيد المصروف", expanded=True):
+        with st.form("driver_add_expense_form"):
+            expense_kind = st.selectbox("Dépense · المصروف", list(DRIVER_EXPENSES), format_func=lambda value: DRIVER_EXPENSES[value], key="driver_expense_kind")
+            expense_amount = st.number_input("Montant (MAD) · شحال خلصتي؟", min_value=0.0, step=10.0, key="driver_expense_amount")
+            expense_note = st.text_input("Note (facultatif) · ملاحظة", max_chars=100, placeholder="مثلا تبديل roue", key="driver_expense_note")
+            save_expense = st.form_submit_button("Enregistrer la dépense · سجل المصروف", type="primary", use_container_width=True)
+        if save_expense:
+            if expense_amount <= 0:
+                st.warning("Saisissez un montant supérieur à zéro · دخل مبلغ صحيح.")
+            else:
+                record_status = record_driver_finance("expense", expense_kind, expense_amount, today_iso, expense_note)
+                st.session_state.driver_finance_notice = ("Dépense enregistrée · المصروف تسجل", record_status)
+                st.rerun()
+
+    finance_notice = st.session_state.pop("driver_finance_notice", None)
+    if finance_notice:
+        notice_text, notice_status = finance_notice
+        if notice_status == "saved":
+            st.success(f"{notice_text} · محفوظ")
+        elif notice_status == "pending":
+            st.warning(f"{notice_text}. Réseau coupé : gardé ici, synchronisez au retour du réseau. · باقي محفوظ هنا")
+        else:
+            st.info(f"{notice_text}. Démo : gardé pendant cette session. · محفوظ فهاد الحصة")
+
+    if st.session_state.get("driver_finance_unavailable"):
+        st.warning("Historique financier non chargé. Vos nouvelles saisies restent gardées dans la session.")
+        if st.button("Recharger les finances · عاود حمّل", key="retry_driver_finance"):
+            st.session_state.driver_finance_attempted = False
+            st.rerun()
+    unsaved_finance = [record for record in st.session_state.driver_finance_records if not record.get("saved")]
+    if unsaved_finance and supabase_storage_configured() and is_real_user:
+        if st.button(f"☁️ Synchroniser {len(unsaved_finance)} saisie(s) financières", key="sync_driver_finance"):
+            try:
+                for record in unsaved_finance:
+                    save_driver_finance_cloud(record)
+                    record["saved"] = True
+            except requests.RequestException:
+                st.warning("Connexion indisponible : les saisies restent en attente.")
+            else:
+                st.success("Les saisies financières sont sauvegardées.")
+    elif not supabase_storage_configured():
+        st.caption("Pour garder les recettes et dépenses après déconnexion, configurez Supabase et créez la table driver_finance.")
+    if today_finance:
+        with st.expander("📋 Dernières opérations · آخر العمليات"):
+            for record in reversed(today_finance[-8:]):
+                if record["record_type"] == "revenue":
+                    label = "Recette · مدخول" + (" cash · كاش" if record["category"] == "cash" else " carte/mobile · كارت")
+                else:
+                    label = DRIVER_EXPENSES.get(record["category"], "Dépense · مصروف")
+                pending = " · en attente" if not record.get("saved") and is_real_user and supabase_storage_configured() else ""
+                st.write(f"{label} — {money(record['amount'])}{pending} {('· ' + record['note']) if record.get('note') else ''}")
+
+    st.markdown("## 🆘 Signaler un problème · بلّغ على مشكل")
+    with st.form("driver_ride_report_form"):
+        report_type = st.selectbox("Motif · السبب", ["Client · الراكب", "Tarif · الثمن", "Sécurité · السلامة", "Autre · شي حاجة أخرى"], key="driver_report_type")
+        report_detail = st.text_input("Détail (facultatif) · شرح صغير", max_chars=240, key="driver_report_detail")
+        send_driver_report = st.form_submit_button("Enregistrer le signalement · سجل البلاغ")
+    if send_driver_report:
+        st.session_state.ride_reports.append({
+            "ride_id": "chauffeur-" + uuid.uuid4().hex[:8], "by": "driver", "kind": report_type,
+            "note": report_detail.strip(), "created_at": datetime.now().astimezone().isoformat(),
+        })
+        st.success("Signalement enregistré dans cette session · البلاغ تسجل.")
+
     st.markdown("## 🎙️ قول شنو بغيتي · Dicter une commande")
     voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
     if st.session_state.get("driver_pending_audio"):
@@ -1139,15 +1368,6 @@ elif mode == "🚕 Chauffeur":
                     f"{html.escape(voice_entry['text'])}</div>",
                     unsafe_allow_html=True,
                 )
-
-    st.write("")
-    left_driver, right_driver = st.columns(2, gap="large")
-    with left_driver:
-        st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>💰 فلوس اليوم · AUJOURD’HUI</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>640 MAD</div><div style='font-size:1.15rem'>8 courses terminées</div></div>", unsafe_allow_html=True)
-        audio_player("الربح ديالك اليوم 640 درهم. درتي 8 رحلات.", "ar", "Écouter mes gains")
-    with right_driver:
-        st.markdown("<div class='card'><div style='font-size:1.2rem;font-weight:700'>🧾 الفلوس اللي غادي توصلك · À RECEVOIR</div><div style='font-size:2.8rem;font-weight:800;margin:.5rem 0'>0 MAD</div><div style='font-size:1.15rem'>Tout est versé</div></div>", unsafe_allow_html=True)
-        audio_player("ما كاين حتى مبلغ باقي. الفلوس ديالك تسيفطات.", "ar", "Écouter mes versements")
 
     st.write("")
     st.markdown("## 🎙️ Traduire une phrase")

@@ -25,7 +25,7 @@ Sous Windows PowerShell, l’activation de l’environnement se fait avec :
 
 ## Connexion
 
-Sans fournisseur configuré, l’écran d’accueil propose l’accès à la démonstration. Pour activer une vraie connexion, configurez un client OpenID Connect (OIDC), par exemple Google, puis ajoutez ces valeurs aux **Secrets** de Streamlit Cloud (ou à `.streamlit/secrets.toml` en local) :
+L’accès est bloqué tant qu’aucun fournisseur d’identité n’est configuré. Pour une confirmation du numéro par SMS, configurez Twilio Verify ci-dessous. Vous pouvez aussi configurer un client OpenID Connect (OIDC), par exemple Google, avec ces valeurs dans les **Secrets** de Streamlit Cloud (ou `.streamlit/secrets.toml` en local) :
 
 ```toml
 [auth]
@@ -49,7 +49,7 @@ api_key_secret = "..."
 verify_service_sid = "VA..."
 ```
 
-Le chauffeur saisit son numéro au format international (un numéro marocain commençant par `06` ou `07` est converti automatiquement), reçoit un code à usage unique, puis accède à l’application sans formulaire d’inscription. L’envoi des SMS dépend du compte Twilio, de ses tarifs et de ses limites. Sans fournisseur d’identité configuré, l’accès de démonstration demande aussi un numéro, mais celui-ci n’est pas vérifié par SMS.
+Le chauffeur saisit son numéro au format international (un numéro marocain commençant par `06` ou `07` est converti automatiquement), reçoit un code à usage unique, puis accède à l’application sans formulaire d’inscription. L’envoi des SMS dépend du compte Twilio, de ses tarifs et de ses limites. Sans Twilio ni OIDC configuré, l’application affiche l’écran de confirmation et n’autorise pas l’accès.
 
 ### Sauvegarde des courses et dépenses
 

@@ -593,23 +593,12 @@ if not is_real_user and (oidc_enabled or phone_auth_enabled):
     st.stop()
 
 if not is_real_user:
-    if not st.session_state.get("demo_access", False):
-        st.markdown("## 🚕 TAXIYA")
-        header("", "Connexion", "Entrez votre numéro pour continuer.")
-        st.info("En mode démo, le numéro est demandé mais n’est pas vérifié par SMS. Configurez Twilio Verify pour activer le code de vérification.")
-        with st.form("demo_phone_entry_form"):
-            demo_phone_input = st.text_input("📱 Numéro de téléphone · رقم الهاتف", placeholder="+212 6 12 34 56 78")
-            enter_demo = st.form_submit_button("Continuer", type="primary", use_container_width=True)
-        if enter_demo:
-            try:
-                st.session_state.demo_phone = normalize_phone_number(demo_phone_input)
-            except ValueError as error:
-                st.warning(str(error))
-            else:
-                st.session_state.demo_access = True
-                st.rerun()
-        st.stop()
-    st.session_state.setdefault("active_user_id", "demo:" + uuid.uuid4().hex)
+    st.markdown("## 🚕 TAXIYA")
+    header("", "Confirmer le numéro", "Entrez votre numéro et confirmez le code reçu par SMS.")
+    st.text_input("📱 Numéro de téléphone · رقم الهاتف", placeholder="+212 6 12 34 56 78")
+    st.error("La confirmation SMS n’est pas encore configurée. Ajoutez les secrets Twilio Verify pour recevoir un code et accéder à l’application.")
+    st.button("Envoyer le code SMS", type="primary", use_container_width=True, disabled=True)
+    st.stop()
 else:
     if phone_logged_in:
         st.session_state.active_user_id = "phone:" + verified_phone
@@ -629,22 +618,6 @@ with st.sidebar:
             if oidc_logged_in:
                 st.logout()
             st.session_state.pop("verified_phone", None)
-            st.session_state.pop("active_user_id", None)
-            st.session_state.driver_voice_entries = []
-            st.session_state.driver_pending_audio = None
-            st.session_state.driver_pending_kind = None
-            st.session_state.driver_history_loaded = False
-            st.session_state.driver_history_attempted = False
-            st.session_state.pop("driver_destination", None)
-            st.session_state.demo_access = False
-            st.rerun()
-    else:
-        if st.session_state.get("demo_phone"):
-            st.caption(f"Démo · {st.session_state.demo_phone}")
-        leave_demo = st.button("Quitter la démonstration", use_container_width=True)
-        if leave_demo:
-            st.session_state.pop("demo_phone", None)
-            st.session_state.demo_access = False
             st.session_state.pop("active_user_id", None)
             st.session_state.driver_voice_entries = []
             st.session_state.driver_pending_audio = None

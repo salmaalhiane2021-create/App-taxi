@@ -193,6 +193,12 @@ SMALL_TAXI_DEMAND_ZONES_DARIJA = {
     "Grand Stade de Tanger": ("الملعب الكبير ديال طنجة", "من بعد الماتشات والتظاهرات كيخرجو الناس."),
     "Aéroport Marrakech-Ménara": ("مطار مراكش المنارة", "راقب وقت وصول الطيارات."),
 }
+SMALL_TAXI_ZONE_CITIES = {
+    "Gare Casa-Voyageurs": "Casablanca", "Gare Casa-Port": "Casablanca",
+    "Aéroport Mohammed V": "Casablanca", "Stade Mohammed V": "Casablanca",
+    "Place des Nations Unies": "Casablanca", "Gare Rabat-Agdal": "Rabat",
+    "Grand Stade de Tanger": "Tanger", "Aéroport Marrakech-Ménara": "Marrakech",
+}
 
 GRAND_TAXI_LINES = [
     "Casablanca ↔ Rabat", "Rabat ↔ Kénitra", "Tanger ↔ Tétouan",
@@ -1481,15 +1487,33 @@ elif mode == "🚕 Chauffeur":
                 st.session_state.driver_finance_unavailable = False
 
     header("", t("Espace chauffeur", "فضاء السائق"), "")
-    driver_language = st.selectbox(
-        t("Langue de l’interface", "لغة الواجهة"), ["Français", "Darija"],
-        format_func=lambda value: "الدارجة" if is_darija and value == "Darija" else value,
-        key="driver_interface_language",
-    )
+    top_language_col, top_status_col, top_earnings_col = st.columns([1.05, 1.15, 1.2])
+    with top_language_col:
+        driver_language = st.selectbox(
+            t("Langue", "اللغة"), ["Français", "Darija"],
+            format_func=lambda value: "FR" if value == "Français" else "عربي",
+            key="driver_interface_language",
+        )
     is_darija = driver_language == "Darija"
     t = lambda french, darija: darija if is_darija else french
-    available = st.toggle(t("Disponible", "متاح"), value=True, key="driver_available")
-    st.markdown(f"### {'✅ ' + t('Disponible', 'متاح') if available else '⏸️ ' + t('En pause', 'مرتاح')}")
+    with top_status_col:
+        if st.session_state.pop("driver_mark_occupied", False):
+            st.session_state.driver_available = False
+        if st.session_state.pop("driver_mark_available", False):
+            st.session_state.driver_available = True
+        available = st.toggle(t("Libre pour une course", "متاح للكورسات"), value=True, key="driver_available")
+        st.markdown(f"### {'🟢 ' + t('LIBRE', 'متاح') if available else '🔴 ' + t('OCCUPÉ', 'مشغول')}")
+    if st.session_state.get("accepted_ride_request_id"):
+        st.success(t("Course acceptée · vous êtes occupé.", "قبلتي الكورسة · دابا راك مشغول."))
+        if st.button(t("✅ Terminer la course", "✅ ساليت الكورسة"), key="finish_accepted_ride", use_container_width=True):
+            st.session_state.pop("accepted_ride_request_id", None)
+            st.session_state.driver_mark_available = True
+            st.rerun()
+    top_today = date.today().isoformat()
+    top_today_rows = [row for row in st.session_state.driver_finance_records if row.get("day") == top_today]
+    top_net = sum(float(row["amount"]) if row["record_type"] == "revenue" else -float(row["amount"]) for row in top_today_rows)
+    with top_earnings_col:
+        st.metric(t("Gains nets du jour", "الصافي اليوم"), money(top_net))
     driver_vehicle_type = st.radio(
         t("Mon taxi", "نوع الطاكسي"),
         ["Petit taxi", "Grand taxi"],
@@ -1505,16 +1529,20 @@ elif mode == "🚕 Chauffeur":
         driver_city_names = sorted({city["name"] for city in FALLBACK_CITIES.values()}, key=str.casefold)
     if not driver_city_names:
         driver_city_names = ["Casablanca", "Rabat"]
-    driver_target_city = st.selectbox(
-        t("Je vais vers", "فين غادي"),
-        driver_city_names,
-        key="driver_target_city",
-        help=t("Les demandes vers cette ville s’affichent ci-dessous.", "غادي يبانوا هنا الطلبات اللي غاديين لهاد المدينة."),
-    )
+    current_city_col, target_city_col = st.columns(2)
+    with current_city_col:
+        driver_current_city = st.selectbox(t("Je suis à", "أنا فـ"), driver_city_names, key="driver_current_city")
+    with target_city_col:
+        driver_target_city = st.selectbox(
+            t("Je vais vers", "فين غادي"), driver_city_names,
+            key="driver_target_city",
+            help=t("Les courses de cette ville vers votre destination s’affichent.", "غادي يبانوا طلبات هاد المدينة لوجهتك."),
+        )
     st.caption(t("Les nouvelles commandes s’actualisent automatiquement.", "الطلبات الجديدة كيتحدّثو بوحدهم."))
+    st.markdown("<div id='driver-rides'></div>", unsafe_allow_html=True)
 
     @st.fragment(run_every="15s")
-    def render_driver_ride_requests(destination_city, taxi_kind):
+    def render_driver_ride_requests(origin_city, destination_city, taxi_kind):
         available_ride_requests = []
         cloud_error = False
         if supabase_storage_configured():
@@ -1536,23 +1564,29 @@ elif mode == "🚕 Chauffeur":
             st.warning(t("Les commandes ne sont pas disponibles. Vérifiez la connexion.", "الطلبات ما بايناش دابا. تأكد من الريزو."))
         matching_requests = [
             request for request in available_ride_requests
-            if request.get("destination_city", "").casefold() == destination_city.casefold()
+            if request.get("origin_city", "").casefold() == origin_city.casefold()
+            and request.get("destination_city", "").casefold() == destination_city.casefold()
             and request.get("taxi_type") == taxi_kind
+            and str(request.get("id")) not in st.session_state.setdefault("ignored_ride_request_ids", [])
         ]
+        matching_requests.sort(key=lambda request: request.get("created_at", ""), reverse=True)
         with st.container(border=True):
             st.markdown(f"### 🛎️ {t('Commandes pour ma destination', 'طلبات لوجهتي')} · {len(matching_requests)}")
             if not matching_requests:
-                st.caption(t("Aucune commande ouverte ne correspond à cette ville et à ce type de taxi.", "ما كاين حتى طلب مفتوح لهاد المدينة ونوع الطاكسي."))
+                st.caption(t("Aucune commande ouverte près de vous ne correspond à ce trajet et à ce taxi.", "ما كاين حتى طلب مفتوح حدّاك مناسب لهاد الطريق والطاكسي."))
             for ride_request in matching_requests:
                 request_id = str(ride_request["id"])
-                card_col, action_col = st.columns([3, 1])
+                card_col, accept_col, ignore_col = st.columns([3, 1, 1])
                 with card_col:
                     st.markdown(
-                        f"**{html.escape(ride_request['origin_city'])} → {html.escape(ride_request['destination_city'])}**  "
-                        f"\n📍 {html.escape(ride_request['pickup_point'])} → {html.escape(ride_request['dropoff_point'])}  "
-                        f"\n👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])} · {money(float(ride_request['fare_mad']))}"
+                        f"<div class='card' style='padding:1rem;margin-bottom:.4rem'>"
+                        f"<div style='font-size:1.45rem;font-weight:800'>{html.escape(ride_request['origin_city'])} · {html.escape(ride_request['pickup_point'])}</div>"
+                        f"<div style='font-size:1.2rem'>🏁 {html.escape(ride_request['destination_city'])} · {html.escape(ride_request['dropoff_point'])}</div>"
+                        f"<div style='font-size:1.05rem'>👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])}</div>"
+                        f"<div class='fare' style='font-size:2rem;margin-top:.2rem'>{money(float(ride_request['fare_mad']))}</div></div>",
+                        unsafe_allow_html=True,
                     )
-                with action_col:
+                with accept_col:
                     if st.button(t("Accepter", "قبل"), key=f"accept_ride_{request_id}", type="primary", use_container_width=True):
                         try:
                             if ride_request.get("_storage") == "cloud":
@@ -1572,21 +1606,31 @@ elif mode == "🚕 Chauffeur":
                             accepted = False
                         if accepted:
                             st.session_state.accepted_ride_request_id = request_id
+                            st.session_state.driver_mark_occupied = True
                             st.rerun()
                         else:
                             st.warning(t("Cette commande a déjà été prise ou la connexion a échoué.", "شي سائق آخر قبل الطلب ولا الريزو مقطوع."))
-            if st.session_state.get("accepted_ride_request_id"):
-                st.success(t("Commande acceptée. Rendez-vous au point de départ indiqué.", "قبلتي الطلب. سير لنقطة الانطلاق اللي باينة."))
+                with ignore_col:
+                    if st.button(t("Ignorer", "تجاوز"), key=f"ignore_ride_{request_id}", use_container_width=True):
+                        ignored_ids = st.session_state.setdefault("ignored_ride_request_ids", [])
+                        if request_id not in ignored_ids:
+                            ignored_ids.append(request_id)
+                        st.rerun()
             if not supabase_storage_configured():
                 st.caption(t("Mode démonstration : commandes partagées entre les sessions ouvertes sur ce serveur.", "نسخة تجريبية: الطلبات كيتشاركو بين الجلسات المفتوحة فهاد السيرفر."))
 
     if available:
-        render_driver_ride_requests(driver_target_city, driver_vehicle_type)
+        render_driver_ride_requests(driver_current_city, driver_target_city, driver_vehicle_type)
     else:
         st.info(t("Passez en mode Disponible pour recevoir les commandes.", "خاصك تكون متاح باش يبانولك الطلبات."))
 
     if driver_vehicle_type == "Petit taxi":
-        st.markdown(f"## 📍 {t('Où chercher une course', 'فين تقلب على شي كورسة')}")
+        st.markdown("<div id='driver-radar'></div>", unsafe_allow_html=True)
+        st.markdown(f"## 📡 {t('Radar de demande', 'فين كاين الطلب')}")
+        st.caption(t(
+            "3 repères conseillés autour de vous. Indications estimatives, sans données de trafic en direct.",
+            "3 بلايص قريبة مقترحة. غير مؤشرات، ماشي معلومات مباشرة على الزحام."
+        ))
         signal_labels = {
             "Heure de pointe matin": t("Pointe du matin", "الزحام ديال الصباح"),
             "Heure de pointe soir": t("Pointe du soir", "الزحام ديال العشية"),
@@ -1600,27 +1644,42 @@ elif mode == "🚕 Chauffeur":
             default=["Heure de pointe matin", "Gare"],
             key="small_taxi_demand_signals",
         )
-        if demand_signals:
+        recommended_zones = [
+            (zone, details, len(set(details["signals"]).intersection(demand_signals)))
+            for zone, details in SMALL_TAXI_DEMAND_ZONES.items()
+            if SMALL_TAXI_ZONE_CITIES.get(zone) == driver_current_city
+            and set(details["signals"]).intersection(demand_signals)
+        ]
+        recommended_zones.sort(key=lambda item: item[2], reverse=True)
+        if not recommended_zones:
+            generic_points = points_for_city(driver_current_city)
             recommended_zones = [
-                (zone, details)
-                for zone, details in SMALL_TAXI_DEMAND_ZONES.items()
-                if set(details["signals"]).intersection(demand_signals)
+                (point, {"reason": t("Repère officiel ou central de la ville.", "بلاصة معروفة ولا وسط المدينة.")}, 0)
+                for point in generic_points[:3]
             ]
-            if recommended_zones:
-                for zone, details in recommended_zones[:4]:
-                    zone_name, zone_reason = (
-                        SMALL_TAXI_DEMAND_ZONES_DARIJA.get(zone, (zone, details["reason"]))
-                        if is_darija else (zone, details["reason"])
-                    )
-                    st.markdown(
-                        f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone_name)}</b><br>"
-                        f"{html.escape(zone_reason)}</div>",
-                        unsafe_allow_html=True,
-                    )
-            else:
-                st.info(t("Pas de repère pour ce choix. Essayez près d’une gare ou d’un point taxi.", "ما كايناش بلاصة معروفة. جرّب حدّ المحطة ولا موقف الطاكسي."))
         else:
-            st.info(t("Choisissez un repère autour de vous.", "اختار شنو كاين حدّاك."))
+            known_zone_names = {zone for zone, _details, _score in recommended_zones}
+            for point in points_for_city(driver_current_city):
+                if len(recommended_zones) >= 3:
+                    break
+                if point not in known_zone_names:
+                    recommended_zones.append((
+                        point,
+                        {"reason": t("Repère central à proximité.", "بلاصة معروفة قريبة." )},
+                        0,
+                    ))
+        for zone, details, score in recommended_zones[:3]:
+            zone_name, darija_reason = SMALL_TAXI_DEMAND_ZONES_DARIJA.get(zone, (zone, details["reason"]))
+            zone_reason = darija_reason if is_darija else details["reason"]
+            badge = t("Demande estimée forte", "الطلب متوقع يكون طالع") if score >= 2 else t("Repère utile", "بلاصة معروفة")
+            st.markdown(
+                f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone_name)}</b> · {html.escape(badge)}<br>"
+                f"{html.escape(zone_reason)}</div>",
+                unsafe_allow_html=True,
+            )
+        gps_destination = recommended_zones[0][0] if recommended_zones else "taxi " + driver_current_city
+        gps_url = "https://www.google.com/maps/dir/?api=1&origin=My+Location&destination=" + quote(gps_destination + ", " + driver_current_city) + "&travelmode=driving"
+        st.link_button(t("🧭 Lancer le GPS", "🧭 حلّ GPS"), gps_url, use_container_width=True)
     else:
         st.markdown(f"## 🚕 {t('Ligne et places', 'الخط والبلايص')}")
         pending_seats = st.session_state.pop("driver_grand_taxi_seats_pending", None)
@@ -1778,7 +1837,8 @@ elif mode == "🚕 Chauffeur":
                 f"تسجلو {last_voice_action.get('amount', 0)} بلاصة خاوية."
             ))
 
-    st.markdown(f"## 💰 {t('Aujourd’hui', 'فلوس اليوم')}")
+    st.markdown("<div id='driver-gains'></div>", unsafe_allow_html=True)
+    st.markdown(f"## 💰 {t('Mes gains', 'فلوسي')}")
     today_iso = date.today().isoformat()
     today_finance = [record for record in st.session_state.driver_finance_records if record.get("day") == today_iso]
     sample_finance = [record for record in today_finance if record.get("sample")]
@@ -1908,6 +1968,27 @@ elif mode == "🚕 Chauffeur":
                 pending = " · " + t("Pas encore envoyé", "مازال ما تصيفطش") if not record.get("saved") and is_real_user and supabase_storage_configured() else ""
                 st.write(f"{label} — {money(record['amount'])}{pending}")
 
+    st.markdown("<div id='driver-bonus'></div>", unsafe_allow_html=True)
+    st.markdown(f"## 🎁 {t('Bonus & carburant', 'البونيس والمازوط')}")
+    week_start = (date.today() - timedelta(days=date.today().weekday())).isoformat()
+    fuel_categories = {"fuel_diesel", "fuel_petrol"}
+    fuel_today = sum(
+        float(record["amount"]) for record in today_finance
+        if record["record_type"] == "expense" and record["category"] in fuel_categories
+    )
+    fuel_week = sum(
+        float(record["amount"]) for record in st.session_state.driver_finance_records
+        if record.get("day", "") >= week_start and record.get("day", "") <= today_iso
+        and record.get("record_type") == "expense" and record.get("category") in fuel_categories
+    )
+    fuel_col, week_fuel_col = st.columns(2)
+    fuel_col.metric(t("Carburant aujourd’hui", "المازوط اليوم"), money(fuel_today))
+    week_fuel_col.metric(t("Carburant cette semaine", "المازوط هاد السيمانة"), money(fuel_week))
+    st.caption(t(
+        "Les primes ne sont pas encore reliées à un programme. Les dépenses de carburant sont enregistrées par la voix (« gasoil 200 dirhams ») ou dans la saisie de secours.",
+        "البونيس ما مربوطش ببرنامج دابا. سجل المازوط بالصوت (« مازوط ميتين درهم ») ولا من التسجيل اليدوي."
+    ))
+
     with st.container(border=True):
         st.markdown(f"### 🆘 {t('Aide et signalement', 'المساعدة والتبليغ')}")
         with st.form("driver_ride_report_form"):
@@ -1953,6 +2034,7 @@ elif mode == "🚕 Chauffeur":
                     unsafe_allow_html=True,
                 )
 
+    st.markdown("<div id='driver-translator'></div>", unsafe_allow_html=True)
     st.write("")
     st.markdown(f"## 🌍 {t('Traduire pour le passager', 'ترجم للراكب')}")
     with st.form("driver_interpreter_form"):
@@ -2024,6 +2106,29 @@ elif mode == "🚕 Chauffeur":
         st.caption("Les recettes et dépenses sont conservées après la session si Supabase est configuré et si la table driver_finance est créée. Les commandes vocales demandent aussi les tables d’historique prévues dans supabase_driver_entries.sql.")
         if st.session_state.get("driver_translation_tech_error"):
             st.code(st.session_state.driver_translation_tech_error)
+
+    st.markdown(
+        f"""
+        <style>
+        [data-testid="stAppViewContainer"] .main .block-container {{ padding-bottom:6rem; }}
+        .driver-bottom-nav {{ position:fixed; left:0; right:0; bottom:0; z-index:999;
+            display:grid; grid-template-columns:repeat(4,1fr); gap:.25rem; padding:.45rem .55rem;
+            background:#111; border-top:2px solid #f5c542; box-shadow:0 -4px 16px #0002; }}
+        .driver-bottom-nav a {{ color:#fff !important; text-align:center; text-decoration:none;
+            font-size:.82rem; font-weight:700; padding:.4rem .15rem; border-radius:8px; }}
+        .driver-bottom-nav a:focus, .driver-bottom-nav a:hover {{ background:#333; }}
+        [id^='driver-'] {{ scroll-margin-top:1rem; }}
+        @media (max-width:520px) {{ .driver-bottom-nav a {{ font-size:.68rem; }} }}
+        </style>
+        <nav class="driver-bottom-nav" aria-label="{t('Navigation chauffeur', 'تنقل السائق')}">
+            <a href="#driver-rides">🚕 {t('Courses', 'الكورسات')}</a>
+            <a href="#driver-gains">💰 {t('Mes gains', 'فلوسي')}</a>
+            <a href="#driver-bonus">🎁 {t('Bonus & carburant', 'البونيس والمازوط')}</a>
+            <a href="#driver-translator">🗣️ {t('Traducteur', 'الترجمة')}</a>
+        </nav>
+        """,
+        unsafe_allow_html=True,
+    )
 
 else:
     if is_real_user and supabase_storage_configured() and not st.session_state.get("owner_history_loaded"):

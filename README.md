@@ -53,7 +53,7 @@ L’utilisateur choisit Voyageur, Chauffeur ou Propriétaire avant de saisir son
 
 ### Choix du profil
 
-Le profil choisi est conservé pour la session et n’est pas modifiable depuis l’application; le bouton de l’en-tête ramène à la connexion. Les accès professionnels ne sont pas vérifiés par un registre d’agréments : l’écran laisse choisir directement le profil. L’en-tête affiche TAXIYA, le rôle, le mode nuit chauffeur et « Changer de profil / Déconnexion ». L’espace chauffeur utilise des onglets pour Courses, Gains, Bonus & Carburant et Traducteur.
+Le profil choisi est conservé pour la session et n’est pas modifiable depuis l’application; le bouton de l’en-tête ramène à la connexion. Les accès professionnels ne sont pas vérifiés par un registre d’agréments : l’écran laisse choisir directement le profil. L’en-tête affiche TAXIYA, le rôle, le mode nuit chauffeur et « Changer de profil / Déconnexion ». L’espace chauffeur utilise des onglets pour Courses, Gains et Traducteur.
 
 ### Sauvegarde des courses et dépenses
 
@@ -74,7 +74,7 @@ Pour partager les demandes entre téléphones et les conserver après redémarra
 ## Parcours disponibles
 
 - **Voyageur** : choix des villes, points de départ/arrivée, petit ou grand taxi et nombre de voyageurs; compteur estimatif selon la distance et le type de taxi; espèces, carte ou portefeuille mobile, reçu téléchargeable, avis chauffeur avec étoiles/commentaire et signalement simple. La demande est envoyée aux chauffeurs correspondants.
-- **Chauffeur** : barre d’état Libre/Occupé, gains nets du jour et choix FR/Darija; navigation fixe vers Courses, Gains, Bonus & Carburant et Traducteur. Les demandes correspondantes à la ville où se trouve le chauffeur, à sa destination et à son type de taxi s’actualisent toutes les 15 secondes, avec Accepter/Ignorer. Le radar propose trois repères selon les indices sélectionnés et ouvre Google Maps pour démarrer le GPS; ces repères ne sont pas des données de trafic en direct. Le tableau du jour distingue recettes, dépenses et net restant; le carburant est résumé par jour et par semaine. La dictée vocale, la traduction audio et le signalement sont aussi disponibles.
+- **Chauffeur** : barre d’état Libre/Occupé, gains nets du jour et choix FR/Darija; onglets Courses, Gains et Traducteur. Les demandes correspondantes à la ville où se trouve le chauffeur, à sa destination et à son type de taxi s’actualisent toutes les 15 secondes, avec Accepter/Ignorer. Le radar propose trois repères selon les indices sélectionnés et ouvre Google Maps pour démarrer le GPS; ces repères ne sont pas des données de trafic en direct. Le tableau du jour distingue recettes, dépenses et net restant. La dictée vocale, la traduction audio et le signalement sont aussi disponibles.
 - **Propriétaire** : fiches chauffeur/véhicule réutilisables, recettes et courses par jour, totaux semaine/mois, calcul de la part convenue et des sommes déjà versées/restantes. Le bilan filtre aujourd’hui/semaine/mois et s’exporte en CSV ou résumé WhatsApp. Les entretiens suivent dates et kilomètres, avec alertes proches/dépassées et coûts cumulés par véhicule. Le mode exemple utilise des données fictives isolées qui ne sont jamais envoyées sur Supabase.
 
 ## Limites de la maquette

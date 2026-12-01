@@ -93,10 +93,16 @@ st.markdown(
 .driver-status.is-offline { background:#fff1ee; border-color:#f0c6bd; color:#612d24; }
 .driver-status.is-offline .driver-status-dot { background:#d45445; box-shadow:0 0 0 5px #d4544520; }
 .driver-status.is-offline small { color:#77524b; }
+.dashboard-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:.7rem; margin:.6rem 0 .9rem; }
+.dashboard-kpi { min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:.8rem .9rem; box-shadow:0 4px 14px #1a291008; }
+.dashboard-kpi span { display:block; color:var(--muted); font-size:.76rem; font-weight:650; line-height:1.25; }
+.dashboard-kpi strong { display:block; margin-top:.3rem; color:var(--ink); font-size:1.25rem; font-weight:820; overflow-wrap:anywhere; }
     @media (max-width: 768px) {
         [data-testid="stAppViewContainer"] .main .block-container { padding:1rem .85rem 5rem; max-width:100%; }
         [data-testid="stHorizontalBlock"] { flex-wrap:wrap; gap:.65rem; }
         [data-testid="stHorizontalBlock"] > [data-testid="column"] { min-width:min(100%, 260px) !important; flex:1 1 100% !important; }
+        [data-testid="stHorizontalBlock"]:has(#traveller-map-panel) > [data-testid="column"]:first-child { order:2; }
+        [data-testid="stHorizontalBlock"]:has(#traveller-map-panel) > [data-testid="column"]:last-child { order:1; }
         h1 { font-size:1.8rem !important; line-height:1.15 !important; }
         h2 { font-size:1.45rem !important; }
         h3 { font-size:1.2rem !important; }
@@ -1278,6 +1284,7 @@ if mode == "🧳 Voyageur":
     st.write("")
     left, right = st.columns([.9, 1.1], gap="large")
     with left:
+        st.markdown("<div id='traveller-form-panel'></div>", unsafe_allow_html=True)
         st.markdown('<div class="card-title">Votre trajet</div>', unsafe_allow_html=True)
         try:
             city_data = load_cities()
@@ -1389,6 +1396,7 @@ if mode == "🧳 Voyageur":
             st.session_state.rides += 1
             st.rerun()
     with right:
+        st.markdown("<div id='traveller-map-panel'></div>", unsafe_allow_html=True)
         st.markdown('<div class="card-title">Votre carte</div>', unsafe_allow_html=True)
         st.caption("Repères de départ et d’arrivée · centre approximatif des villes")
         coords = pd.DataFrame({
@@ -2381,7 +2389,7 @@ else:
     for vehicle, record in latest_maintenance.items():
         payload = record.get("payload", {})
         try:
-            due_date = datetime.strptime(payload.get("next_due", ""), "%Y-%m-%d").date()
+            due_date = datetime.strptime(str(payload.get("next_due") or ""), "%Y-%m-%d").date()
         except ValueError:
             due_date = None
         current_km = latest_vehicle_km.get(vehicle, payload.get("current_km"))
@@ -2389,12 +2397,18 @@ else:
         km_left = next_due_km - int(current_km) if next_due_km and current_km is not None else None
         if (due_date is not None and due_date <= today + timedelta(days=30)) or (km_left is not None and km_left <= 500):
             maintenance_alert_count += 1
-    summary_cols = st.columns(5)
-    summary_cols[0].metric("Véhicules suivis", len(vehicles_tracked))
-    summary_cols[1].metric("Recettes des taxis", money(period_revenue))
-    summary_cols[2].metric("Net propriétaire", money(net_period))
-    summary_cols[3].metric("Entretien", money(period_maintenance_cost))
-    summary_cols[4].metric("Alertes entretien", maintenance_alert_count)
+    dashboard_metrics = [
+        ("Véhicules suivis", str(len(vehicles_tracked))),
+        ("Recettes taxis", money(period_revenue)),
+        ("Net propriétaire", money(net_period)),
+        ("Entretien", money(period_maintenance_cost)),
+        ("Alertes entretien", str(maintenance_alert_count)),
+    ]
+    dashboard_html = "".join(
+        f"<div class='dashboard-kpi'><span>{html.escape(label)}</span><strong>{html.escape(value)}</strong></div>"
+        for label, value in dashboard_metrics
+    )
+    st.markdown(f"<div class='dashboard-grid'>{dashboard_html}</div>", unsafe_allow_html=True)
     st.caption(
         f"Part prévue : {money(period_owner_share)} · À recevoir : {money(period_owner_due)}. "
         "Le net correspond au montant reçu par le propriétaire moins l’entretien."

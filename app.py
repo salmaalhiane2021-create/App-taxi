@@ -3,6 +3,7 @@ import math
 import html
 import io
 import re
+import unicodedata
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 
@@ -224,6 +225,122 @@ DRIVER_EXPENSES = {
     "repair": "Réparation · تصليح",
     "other": "Autre · مصروف آخر",
 }
+
+DRIVER_NUMBER_WORDS = {
+    # Darija and Arabic
+    "واحد": 1, "واحدة": 1, "جوج": 2, "زوج": 2, "ثلاثة": 3, "تلاتة": 3,
+    "ثلاث": 3, "ربعة": 4, "أربعة": 4, "خمسة": 5, "خمس": 5, "ستة": 6,
+    "ست": 6, "سبعة": 7, "سبع": 7, "تمانية": 8, "ثمانية": 8, "تسعة": 9,
+    "تسع": 9, "عشرة": 10, "عشر": 10, "حداش": 11, "طناش": 12,
+    "عشرين": 20, "عشرون": 20, "ثلاثين": 30, "تلاتين": 30, "أربعين": 40,
+    "خمسين": 50, "ستين": 60, "سبعين": 70, "تمانين": 80, "ثمانين": 80,
+    "تسعين": 90, "مية": 100, "مئة": 100, "مائة": 100, "ميتين": 200,
+    "مئتين": 200, "مائتين": 200, "ثلاثمية": 300, "تلاثمية": 300,
+    "ربعمية": 400, "أربعمية": 400, "خمسمية": 500, "ستمية": 600,
+    "سبعمية": 700, "تمانمية": 800, "تسعمية": 900, "ألف": 1000,
+    # French, for drivers who dictate mixed phrases
+    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5,
+    "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10, "onze": 11,
+    "douze": 12, "vingt": 20, "trente": 30, "quarante": 40, "cinquante": 50,
+    "soixante": 60, "cent": 100, "cents": 100, "mille": 1000,
+}
+
+
+def normalize_driver_speech(text):
+    text = str(text or "").lower().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    text = unicodedata.normalize("NFD", text)
+    return "".join(character for character in text if unicodedata.category(character) != "Mn")
+
+
+DRIVER_NUMBER_WORDS_NORMALIZED = {
+    normalize_driver_speech(word): value for word, value in DRIVER_NUMBER_WORDS.items()
+}
+
+
+def extract_driver_amount(text):
+    normalized = normalize_driver_speech(text)
+    currency_match = re.search(r"(?:درهم|درهما|درهمات|dhs?|mad|d\s*h)", normalized)
+    number_matches = list(re.finditer(r"(?<![\w])\d+(?:[.,]\d+)?", normalized))
+    if number_matches:
+        match = number_matches[0]
+        if currency_match:
+            before_currency = [item for item in number_matches if item.start() < currency_match.start()]
+            if before_currency:
+                match = before_currency[-1]
+        return float(match.group(0).replace(",", "."))
+
+    currency_position = currency_match.start() if currency_match else len(normalized)
+    tokens = re.findall(r"[\w-]+", normalized[:currency_position], flags=re.UNICODE)
+    sequences = []
+    current_sequence = []
+    for raw_token in tokens:
+        token = raw_token.replace("-", "")
+        if token == "و" and current_sequence:
+            continue
+        value = DRIVER_NUMBER_WORDS_NORMALIZED.get(token)
+        if value is None and token.startswith("و"):
+            value = DRIVER_NUMBER_WORDS_NORMALIZED.get(token[1:])
+        if value is None:
+            if current_sequence:
+                sequences.append(current_sequence)
+                current_sequence = []
+        else:
+            current_sequence.append((value, token))
+    if current_sequence:
+        sequences.append(current_sequence)
+
+    values = []
+    number_sequence = sequences[-1] if sequences else []
+    index = 0
+    while index < len(number_sequence):
+        value, _token = number_sequence[index]
+        next_token = number_sequence[index + 1][1] if index + 1 < len(number_sequence) else ""
+        if value < 10 and next_token in {"مية", "مئة", "مائة", "cent", "cents"}:
+            values.append(value * 100)
+            index += 2
+            continue
+        if value < 10 and next_token in {"الف", "mille"}:
+            values.append(value * 1000)
+            index += 2
+            continue
+        values.append(value)
+        index += 1
+    return float(sum(values)) if values else None
+
+
+def classify_driver_speech(text):
+    normalized = normalize_driver_speech(text)
+    if any(keyword in normalized for keyword in (
+        "بلايص خاوين", "البلايص الخاوين", "البلايص الخاويين", "بلايص خاويين",
+        "blassa libre", "places libres", "sieges libres",
+    )):
+        return {"kind": "seats", "category": "", "amount": extract_driver_amount(text)}
+
+    expense_categories = [
+        ("fuel_diesel", ("مازوط", "كازوال", "gasoil", "diesel")),
+        ("fuel_petrol", ("ليسانس", "بنزين", "essence", "petrol")),
+        ("wash", ("غسيل", "غسلت", "lavage", "lave")),
+        ("repair", ("تصليح", "صلحت", "فران", "فرامل", "reparation", "repair", "vidange", "pneu")),
+        ("other", ("مصروف", "صرف", "depense", "paye")),
+    ]
+    for category, keywords in expense_categories:
+        if any(keyword in normalized for keyword in keywords):
+            amount = extract_driver_amount(text)
+            return {"kind": "expense", "category": category, "amount": amount}
+
+    trip_keywords = ("كورسة", "كورس", "رحلة", "وصلت", "course", "trajet", "ride")
+    income_keywords = ("ربحت", "خديت", "دخل", "مدخول", "مداخيل", "خلصني", "قبضت", "recette", "recu", "gagne", "encaiss")
+    is_trip = any(keyword in normalized for keyword in trip_keywords)
+    is_income = is_trip or any(keyword in normalized for keyword in income_keywords)
+    if is_income:
+        amount = extract_driver_amount(text)
+        payment_method = "digital" if any(keyword in normalized for keyword in ("كارت", "بطاقة", "carte", "mobile")) else "cash"
+        return {"kind": "trip" if is_trip else "revenue", "category": payment_method, "amount": amount}
+
+    destination_keywords = ("الوجهة", "سير ل", "نمشي ل", "غادي ل", "مشيت ل", "ديستيناسيون", "destination", "va a", "aller a")
+    if any(keyword in normalized for keyword in destination_keywords):
+        return {"kind": "destination", "category": "", "amount": None}
+    return {"kind": "unknown", "category": "", "amount": None}
 
 
 def points_for_city(city_name):
@@ -741,10 +858,18 @@ def transcribe_pending_driver_command():
         st.session_state.driver_pending_kind = None
         return "bad_audio"
 
+    auto_action = classify_driver_speech(command_text) if command_kind == "AUTO" else None
+    if auto_action:
+        entry_kind = {
+            "expense": "💸 Dépense", "trip": "🚕 Course", "revenue": "💰 Recette",
+            "destination": "📍 Destination", "unknown": "🎙️ Parole",
+        }.get(auto_action["kind"], "🎙️ Parole")
+    else:
+        entry_kind = command_kind
     entry = {
         "id": uuid.uuid4().hex,
         "user_id": st.session_state.get("active_user_id", "demo"),
-        "kind": command_kind,
+        "kind": entry_kind,
         "text": command_text,
         "time": datetime.now().astimezone().strftime("%H:%M"),
         "created_at": datetime.now().astimezone().isoformat(),
@@ -754,7 +879,52 @@ def transcribe_pending_driver_command():
     st.session_state.driver_voice_entries = st.session_state.driver_voice_entries[-30:]
     st.session_state.driver_pending_audio = None
     st.session_state.driver_pending_kind = None
-    if command_kind.startswith("📍"):
+    if command_kind == "AUTO":
+        st.session_state.driver_last_voice_action = {**auto_action, "text": command_text}
+        if auto_action["kind"] == "destination":
+            st.session_state.driver_destination = command_text
+            st.session_state.driver_destination_confirmed = False
+            st.session_state.pop("driver_course_draft", None)
+            st.session_state.pop("driver_course_confirmed", None)
+        elif auto_action["kind"] == "seats":
+            if auto_action["amount"] is None:
+                st.session_state.driver_last_voice_action["status"] = "amount_missing"
+                return "amount_missing"
+            max_seats = int(st.session_state.get("grand_taxi_capacity", 6))
+            st.session_state.driver_grand_taxi_seats_pending = max(0, min(int(auto_action["amount"]), max_seats))
+            st.session_state.driver_last_voice_action["status"] = "session_only"
+            return "seats_updated"
+        elif auto_action["kind"] in {"expense", "revenue", "trip"}:
+            st.session_state.pop("driver_destination", None)
+            st.session_state.pop("driver_destination_confirmed", None)
+            if auto_action["amount"] is None and auto_action["kind"] != "trip":
+                st.session_state.driver_last_voice_action["status"] = "amount_missing"
+                if supabase_storage_configured() and st.session_state.get("is_real_user", False):
+                    try:
+                        save_driver_entry_cloud(entry)
+                        entry["saved"] = True
+                    except (requests.RequestException, RuntimeError):
+                        pass
+                return "amount_missing"
+            if auto_action["kind"] in {"revenue", "trip"}:
+                category = "trip" if auto_action["kind"] == "trip" and auto_action["amount"] is None else auto_action["category"]
+                note = f"course: {command_text}" if auto_action["kind"] == "trip" else command_text
+                amount = float(auto_action["amount"] or 0)
+                record_status = record_driver_finance("revenue", category, amount, date.today().isoformat(), note)
+                st.session_state.driver_course_draft = command_text if auto_action["kind"] == "trip" else None
+                st.session_state.driver_course_confirmed = False
+            else:
+                record_status = record_driver_finance(
+                    "expense", auto_action["category"], auto_action["amount"],
+                    date.today().isoformat(), command_text,
+                )
+            st.session_state.driver_last_voice_action["status"] = record_status
+            entry["saved"] = record_status in {"saved", "session_only"}
+            return record_status
+        else:
+            st.session_state.driver_last_voice_action["status"] = "unclassified"
+            return "unclassified"
+    elif command_kind.startswith("📍"):
         st.session_state.driver_destination = command_text
         st.session_state.driver_destination_confirmed = False
         st.session_state.pop("driver_course_draft", None)
@@ -769,9 +939,15 @@ def transcribe_pending_driver_command():
         try:
             save_driver_entry_cloud(entry)
             entry["saved"] = True
+            if command_kind == "AUTO":
+                st.session_state.driver_last_voice_action["status"] = "saved"
             return "saved"
         except (requests.RequestException, RuntimeError):
+            if command_kind == "AUTO":
+                st.session_state.driver_last_voice_action["status"] = "pending_save"
             return "pending_save"
+    if command_kind == "AUTO":
+        st.session_state.driver_last_voice_action["status"] = "session_only"
     return "session_only"
 
 
@@ -1267,6 +1443,9 @@ elif mode == "🚕 Chauffeur":
             st.info(t("Choisissez un repère autour de vous.", "اختار شنو كاين حدّاك."))
     else:
         st.markdown(f"## 🚕 {t('Ligne et places', 'الخط والبلايص')}")
+        pending_seats = st.session_state.pop("driver_grand_taxi_seats_pending", None)
+        if pending_seats is not None:
+            st.session_state.grand_taxi_available_seats = pending_seats
         grand_line_label = lambda value: GRAND_TAXI_LINES_DARIJA[value] if is_darija else value
         line_col, departure_col = st.columns(2)
         with line_col:
@@ -1313,6 +1492,112 @@ elif mode == "🚕 Chauffeur":
                     )
         st.caption(t("Confirmez le départ et le prix avant de partir.", "تأكد من وقت الخروج والثمن قبل ما تمشي."))
 
+    st.markdown(f"## 🎙️ {t('Parlez, je m’occupe du reste', 'هضر وأنا نسجل')}")
+    st.caption(t(
+        "Dites une recette, une dépense, une course, une destination ou le nombre de places libres. Ex. : « gasoil 200 dirhams », « recette 100 dirhams », « destination Rabat ».",
+        "قول المدخول ولا المصروف ولا الكورسة ولا الوجهة ولا عدد البلايص الخاويين. مثال: « مازوط ميتين درهم »، « مدخول مية درهم »، « الوجهة الرباط »، « جوج بلايص خاويين »."
+    ))
+
+    def show_driver_voice_status(status):
+        if status in {"saved", "session_only"}:
+            action = st.session_state.get("driver_last_voice_action", {})
+            kind = action.get("kind")
+            amount = action.get("amount")
+            if kind in {"expense", "revenue", "trip"} and amount is not None:
+                st.success(f"{t('Enregistré', 'تسجل')}: {money(amount)}")
+            elif kind == "destination":
+                st.success(t("Destination reconnue. Vérifiez-la juste en dessous.", "تسمعات الوجهة. تأكد منها لتحت."))
+            else:
+                st.success(t("C’est enregistré.", "تسجل."))
+        elif status in {"pending", "pending_save"}:
+            st.warning(t(
+                "Réseau faible : la saisie reste sur cet écran. Touchez « Réessayer l’envoi » quand la connexion revient.",
+                "الريزو ضعيف: التسجيل باقي فهاد الشاشة. ضغط على « عاود صيفط » ملي يرجع الريزو."
+            ))
+        elif status == "amount_missing":
+            st.warning(t("J’ai reconnu la dépense ou la recette, mais pas le montant. Redites la phrase avec le prix.", "فهمت المصروف ولا المدخول، ولكن ما فهمتش الثمن. عاود الجملة وذكر المبلغ."))
+        elif status == "unclassified":
+            st.info(t("Je n’ai pas compris l’opération. Dites par exemple : « recette 100 dirhams », « gasoil 200 dirhams » ou « destination Rabat ».", "ما فهمتش العملية. قول مثلا: « مدخول مية درهم »، « مازوط ميتين درهم »، ولا « الوجهة الرباط »."))
+        elif status == "seats_updated":
+            st.success(t("Nombre de places libres mis à jour.", "تحدّث عدد البلايص الخاويين."))
+        elif status == "network_error":
+            st.warning(t("Connexion faible. Votre enregistrement reste prêt : réessayez.", "الريزو ضعيف. التسجيل باقي واجد: عاود."))
+        elif status == "not_understood":
+            st.warning(t("Je n’ai pas entendu. Rapprochez le téléphone et réessayez.", "ما سمعتش مزيان. قرب التليفون وعاود."))
+        elif status == "bad_audio":
+            st.warning(t("L’enregistrement n’est pas clair. Essayez encore.", "التسجيل ما واضحش. عاود."))
+
+    voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
+    if st.session_state.get("driver_pending_audio"):
+        st.info(t("Votre phrase est gardée. Réessayez l’écoute quand le réseau revient.", "الجملة باقية محفوظة. عاود ملي يرجع الريزو."))
+        retry_col, redo_col = st.columns(2)
+        with retry_col:
+            retry_voice_command = st.button(t("🔁 Réessayer", "🔁 عاود"), key="retry_driver_voice_command", type="primary", use_container_width=True)
+        with redo_col:
+            redo_voice_command = st.button(t("🎙️ Refaire", "🎙️ عاود التسجيل"), key="redo_driver_voice_command", use_container_width=True)
+        if redo_voice_command:
+            st.session_state.driver_pending_audio = None
+            st.session_state.driver_pending_kind = None
+            st.rerun()
+        if retry_voice_command:
+            with st.spinner(t("Écoute…", "كنسمع…")):
+                command_status = transcribe_pending_driver_command()
+            show_driver_voice_status(command_status)
+            if command_status == "seats_updated":
+                st.rerun()
+    else:
+        with st.form("driver_voice_command_form"):
+            voice_command_audio = st.audio_input(
+                t("🎙️ Appuyez et dites votre opération", "🎙️ ضغط وهضر على العملية"),
+                sample_rate=16000,
+                key=f"driver_voice_command_audio_{voice_input_generation}",
+            )
+            save_voice_command = st.form_submit_button(
+                t("Enregistrer automatiquement", "سجل أوتوماتيكيا"),
+                type="primary",
+                use_container_width=True,
+            )
+        if save_voice_command:
+            if voice_command_audio is None:
+                st.warning(t("Appuyez sur le micro et dites une phrase.", "ضغط على الميكرو وهضر."))
+            else:
+                st.session_state.driver_pending_audio = voice_command_audio.getvalue()
+                st.session_state.driver_pending_kind = "AUTO"
+                st.session_state.driver_voice_input_generation = voice_input_generation + 1
+                with st.spinner(t("Je reconnais votre phrase…", "كنفهم الجملة ديالك…")):
+                    command_status = transcribe_pending_driver_command()
+                show_driver_voice_status(command_status)
+                if command_status == "seats_updated":
+                    st.rerun()
+
+    last_voice_action = st.session_state.get("driver_last_voice_action", {})
+    if last_voice_action:
+        last_kind = last_voice_action.get("kind")
+        last_text = last_voice_action.get("text", "")
+        if last_kind == "destination" and st.session_state.get("driver_destination"):
+            st.markdown(
+                f"<div class='card' style='font-size:1.1rem'>📍 {t('Destination', 'الوجهة')}: {html.escape(st.session_state.driver_destination)}</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button(t("Confirmer la destination", "أكد الوجهة"), key="confirm_driver_destination", type="primary", use_container_width=True):
+                st.session_state.driver_destination_confirmed = True
+            if st.session_state.get("driver_destination_confirmed"):
+                st.success(t("Destination confirmée.", "الوجهة تأكدات."))
+        elif last_kind == "trip" and st.session_state.get("driver_course_draft"):
+            st.markdown(
+                f"<div class='card' style='font-size:1.1rem'>🚕 {t('Course reconnue', 'الكورسة اللي تسمعات')}: {html.escape(last_text)}</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button(t("Confirmer la course", "أكد الكورسة"), key="start_dictated_driver_course", type="primary", use_container_width=True):
+                st.session_state.driver_course_confirmed = True
+            if st.session_state.get("driver_course_confirmed"):
+                st.success(t("Course confirmée et ajoutée au compteur.", "الكورسة تأكدات وتزادت فالعداد."))
+        elif last_kind == "seats":
+            st.success(t(
+                f"{last_voice_action.get('amount', 0)} place(s) libre(s) enregistrée(s).",
+                f"تسجلو {last_voice_action.get('amount', 0)} بلاصة خاوية."
+            ))
+
     st.markdown(f"## 💰 {t('Aujourd’hui', 'فلوس اليوم')}")
     today_iso = date.today().isoformat()
     today_finance = [record for record in st.session_state.driver_finance_records if record.get("day") == today_iso]
@@ -1327,12 +1612,13 @@ elif mode == "🚕 Chauffeur":
             sample_rows = [
                 ("revenue", "cash", 420.0), ("revenue", "digital", 80.0),
                 ("expense", "fuel_diesel", 120.0), ("expense", "wash", 20.0),
+                ("revenue", "trip", 0.0), ("revenue", "trip", 0.0),
             ]
-            for record_type, category, amount in sample_rows:
+            for sample_index, (record_type, category, amount) in enumerate(sample_rows):
                 st.session_state.driver_finance_records.append({
-                    "id": "sample-" + record_type + "-" + category, "user_id": finance_user_id,
+                    "id": "sample-" + record_type + "-" + category + "-" + str(sample_index), "user_id": finance_user_id,
                     "record_type": record_type, "category": category, "amount": amount,
-                    "day": today_iso, "note": "", "created_at": datetime.now().astimezone().isoformat(),
+                    "day": today_iso, "note": "course: Exemple" if category == "trip" else "", "created_at": datetime.now().astimezone().isoformat(),
                     "saved": True, "sample": True,
                 })
             st.rerun()
@@ -1340,29 +1626,35 @@ elif mode == "🚕 Chauffeur":
     gross_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue")
     expenses_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "expense")
     cash_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue" and record["category"] == "cash")
+    trips_today = sum(
+        1 for record in today_finance
+        if record["record_type"] == "revenue" and (record["category"] == "trip" or record.get("note", "").startswith("course:"))
+    )
     net_today = gross_today - expenses_today
-    finance_cols = st.columns(3)
+    finance_cols = st.columns(4)
     finance_cols[0].metric(t("Recettes", "المداخيل"), money(gross_today), f"{t('Cash', 'كاش')} : {money(cash_today)}")
     finance_cols[1].metric(t("Frais", "المصاريف"), money(expenses_today))
     finance_cols[2].metric(t("Net en poche", "الصافي"), money(net_today))
+    finance_cols[3].metric(t("Courses", "الكورسات"), str(trips_today))
 
-    st.markdown(f"### {t('Ajouter rapidement', 'زيد بسرعة')}")
     finance_generation = st.session_state.get("driver_finance_input_generation", 0)
-    with st.form(f"driver_quick_finance_form_{finance_generation}"):
-        quick_amount = st.number_input(
-            t("Montant en dirhams", "المبلغ بالدرهم"), min_value=0.0, step=10.0,
-            key=f"driver_quick_amount_{finance_generation}",
-        )
-        quick_cols = st.columns(2)
-        with quick_cols[0]:
-            add_cash = st.form_submit_button(t("＋ Recette cash", "＋ مدخول كاش"), use_container_width=True)
-            add_gasoil = st.form_submit_button(t("＋ Gasoil", "＋ مازوط"), use_container_width=True)
-            add_wash = st.form_submit_button(t("＋ Lavage", "＋ غسل الطاكسي"), use_container_width=True)
-            add_other = st.form_submit_button(t("＋ Autre frais", "＋ مصروف آخر"), use_container_width=True)
-        with quick_cols[1]:
-            add_digital = st.form_submit_button(t("＋ Recette carte/mobile", "＋ مدخول بالكارت/التليفون"), use_container_width=True)
-            add_petrol = st.form_submit_button(t("＋ Essence", "＋ ليسانس"), use_container_width=True)
-            add_repair = st.form_submit_button(t("＋ Réparation", "＋ تصليح"), use_container_width=True)
+    with st.expander(t("Saisie manuelle de secours", "الإدخال باليد إلا تعذر الصوت")):
+        st.caption(t("Normalement, dictez simplement votre opération dans le micro.", "فالغالب غير هضر فالميكرو باش تسجل العملية."))
+        with st.form(f"driver_quick_finance_form_{finance_generation}"):
+            quick_amount = st.number_input(
+                t("Montant en dirhams", "المبلغ بالدرهم"), min_value=0.0, step=10.0,
+                key=f"driver_quick_amount_{finance_generation}",
+            )
+            quick_cols = st.columns(2)
+            with quick_cols[0]:
+                add_cash = st.form_submit_button(t("＋ Recette cash", "＋ مدخول كاش"), use_container_width=True)
+                add_gasoil = st.form_submit_button(t("＋ Gasoil", "＋ مازوط"), use_container_width=True)
+                add_wash = st.form_submit_button(t("＋ Lavage", "＋ غسل الطاكسي"), use_container_width=True)
+                add_other = st.form_submit_button(t("＋ Autre frais", "＋ مصروف آخر"), use_container_width=True)
+            with quick_cols[1]:
+                add_digital = st.form_submit_button(t("＋ Recette carte/mobile", "＋ مدخول بالكارت/التليفون"), use_container_width=True)
+                add_petrol = st.form_submit_button(t("＋ Essence", "＋ ليسانس"), use_container_width=True)
+                add_repair = st.form_submit_button(t("＋ Réparation", "＋ تصليح"), use_container_width=True)
 
     quick_action = None
     if add_cash:
@@ -1418,8 +1710,11 @@ elif mode == "🚕 Chauffeur":
     if today_finance:
         with st.expander(t("📋 Dernières opérations", "📋 آخر العمليات")):
             for record in reversed(today_finance[-8:]):
-                if record["record_type"] == "revenue":
-                    label = t("Recette cash", "مدخول كاش") if record["category"] == "cash" else t("Recette carte/mobile", "مدخول بالكارت/التليفون")
+                if record["record_type"] == "revenue" and record["category"] == "trip":
+                    label = t("Course", "كورسة")
+                elif record["record_type"] == "revenue":
+                    method = t("cash", "كاش") if record["category"] == "cash" else t("carte/mobile", "كارت/التليفون")
+                    label = t("Recette", "مدخول") + (" · " + method)
                 else:
                     expense_fr = {
                         "fuel_diesel": "Gasoil", "fuel_petrol": "Essence", "wash": "Lavage",
@@ -1450,75 +1745,6 @@ elif mode == "🚕 Chauffeur":
             })
             st.success(t("Votre signalement est enregistré.", "البلاغ ديالك تسجل."))
 
-    st.markdown(f"## 🎙️ {t('Dicter', 'هضر')}")
-    voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
-    if st.session_state.get("driver_pending_audio"):
-            st.info(t("Terminez la saisie vocale en cours avant d’en commencer une autre.", "كمل التسجيل اللي بادي قبل ما تبدا واحد آخر."))
-    else:
-        with st.form("driver_voice_command_form"):
-            voice_command_type = st.selectbox(
-                t("Que voulez-vous dicter ?", "شنو بغيتي تقول؟"),
-                [t("📍 Destination", "📍 الوجهة"), t("🚕 Course", "🚕 كورسة"), t("💸 Dépense", "💸 مصروف")],
-            )
-            voice_command_audio = st.audio_input(
-                t("Appuyez sur le micro et parlez", "ضغط على الميكرو وهضر"),
-                sample_rate=16000,
-                key=f"driver_voice_command_audio_{voice_input_generation}",
-            )
-            save_voice_command = st.form_submit_button(
-                t("🎙️ Reconnaître ma voix", "🎙️ فهم كلامي"),
-                type="primary",
-                use_container_width=True,
-            )
-
-        if save_voice_command:
-            if voice_command_audio is None:
-                st.warning(t("Enregistrez d’abord une phrase.", "سجل شي جملة اللول."))
-            else:
-                st.session_state.driver_pending_audio = voice_command_audio.getvalue()
-                st.session_state.driver_pending_kind = voice_command_type.split(" · ", 1)[0]
-                st.session_state.driver_voice_input_generation = voice_input_generation + 1
-                with st.spinner(t("Écoute…", "كنسمع…")):
-                    command_status = transcribe_pending_driver_command()
-                if command_status == "saved":
-                    st.success(t("Commande enregistrée.", "الأمر تسجل."))
-                elif command_status == "session_only":
-                    st.success(t("Commande enregistrée.", "الأمر تسجل."))
-                elif command_status == "pending_save":
-                    st.warning(t("Réseau faible : la commande reste gardée. Réessayez plus tard.", "الريزو ضعيف: الأمر باقي محفوظ. عاود من بعد."))
-                elif command_status == "network_error":
-                    st.warning(t("Réseau indisponible : réessayez quand il revient.", "الريزو مقطوع: عاود ملي يرجع."))
-                elif command_status == "not_understood":
-                    st.warning(t("Je n’ai pas compris. Parlez plus près du téléphone et réessayez.", "ما فهمتش. قرب للتليفون وعاود."))
-                elif command_status == "bad_audio":
-                    st.warning(t("L’enregistrement est illisible. Essayez encore.", "التسجيل ما تقراش. عاود."))
-
-    if st.session_state.get("driver_pending_audio"):
-        retry_col, redo_col = st.columns(2)
-        with retry_col:
-            retry_voice_command = st.button(t("🔁 Réessayer", "🔁 عاود"), key="retry_driver_voice_command", type="primary", use_container_width=True)
-        with redo_col:
-            redo_voice_command = st.button(t("🎙️ Refaire", "🎙️ عاود التسجيل"), key="redo_driver_voice_command", use_container_width=True)
-        if redo_voice_command:
-            st.session_state.driver_pending_audio = None
-            st.session_state.driver_pending_kind = None
-            st.rerun()
-        if retry_voice_command:
-            with st.spinner(t("Écoute…", "كنسمع…")):
-                command_status = transcribe_pending_driver_command()
-            if command_status == "saved":
-                st.success(t("Commande enregistrée.", "الأمر تسجل."))
-            elif command_status == "session_only":
-                st.success(t("Commande enregistrée.", "الأمر تسجل."))
-            elif command_status == "pending_save":
-                st.warning(t("Réseau faible : la commande reste gardée. Réessayez plus tard.", "الريزو ضعيف: الأمر باقي محفوظ. عاود من بعد."))
-            elif command_status == "network_error":
-                st.warning(t("Réseau indisponible : réessayez quand il revient.", "الريزو مقطوع: عاود ملي يرجع."))
-            elif command_status == "not_understood":
-                st.warning(t("Je n’ai pas compris. Parlez plus près du téléphone et réessayez.", "ما فهمتش. قرب للتليفون وعاود."))
-            elif command_status == "bad_audio":
-                st.warning(t("L’enregistrement est illisible. Essayez encore.", "التسجيل ما تقراش. عاود."))
-
     unsaved_entries = [entry for entry in st.session_state.driver_voice_entries if not entry.get("saved")]
     if unsaved_entries and supabase_storage_configured() and is_real_user:
         if st.button(t("Réessayer l’envoi", "عاود صيفط"), key="sync_driver_entries", type="primary", use_container_width=True):
@@ -1530,22 +1756,6 @@ elif mode == "🚕 Chauffeur":
                 st.warning(t("Réseau indisponible. Réessayez plus tard.", "الريزو مقطوع. عاود من بعد."))
             else:
                 st.success(t("Les saisies sont enregistrées.", "التسجيلات تسجلو."))
-    if st.session_state.get("driver_destination"):
-        st.markdown(
-            f"<div class='card' style='font-size:1.25rem'>📍 {t('Destination reconnue', 'الوجهة اللي تسمعات')} : "
-            f"{html.escape(st.session_state.driver_destination)}</div>",
-            unsafe_allow_html=True,
-        )
-        if st.button(t("Confirmer la destination", "أكد الوجهة"), key="confirm_driver_destination", type="primary", use_container_width=True):
-            st.session_state.driver_destination_confirmed = True
-        if st.session_state.get("driver_destination_confirmed"):
-            st.success(t("Destination confirmée.", "الوجهة تأكدات."))
-    if st.session_state.get("driver_course_draft"):
-        st.markdown(f"<div class='card' style='font-size:1.15rem'>🚕 {t('Course dictée', 'الكورسة اللي قلتي')}: {html.escape(st.session_state.driver_course_draft)}</div>", unsafe_allow_html=True)
-        if st.button(t("Démarrer cette course", "بدا هاد الكورسة"), key="start_dictated_driver_course", type="primary", use_container_width=True):
-            st.session_state.driver_course_confirmed = True
-        if st.session_state.get("driver_course_confirmed"):
-            st.success(t("Course démarrée.", "الكورسة بدات."))
     if st.session_state.driver_voice_entries:
         voice_kind_label = lambda kind: (
             t("Destination", "الوجهة") if kind.startswith("📍")

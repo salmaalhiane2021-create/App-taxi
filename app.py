@@ -22,83 +22,79 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 DRIVER_DARK_CSS = """
-[data-testid="stAppViewContainer"], [data-testid="stHeader"],
-[data-testid="stSidebar"], [data-testid="stSidebarContent"], .stApp {
-    background:#101820 !important; color:#fff !important;
-}
+[data-testid="stAppViewContainer"], [data-testid="stHeader"], .stApp { background:#131813 !important; color:#f6f7f4 !important; }
 [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] *,
 [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *,
-[data-testid="stMetricValue"], [data-testid="stMetricLabel"] { color:#fff !important; }
-.hero p, .eyebrow, .fine, .metric-label, .metric-note, .stop small { color:#e7edf2 !important; }
-.card, .receipt { background:#19232d !important; color:#fff !important; border-color:#d9e2ec !important; }
+[data-testid="stMetricValue"], [data-testid="stMetricLabel"] { color:#f6f7f4 !important; }
+.hero p, .eyebrow, .fine, .metric-label, .metric-note, .stop small { color:#c4c9bf !important; }
+.card, .receipt, [data-testid="stVerticalBlockBorderWrapper"] > div { background:#1c241b !important; color:#f6f7f4 !important; border-color:#394235 !important; }
 input, textarea, [data-baseweb="input"] > div, [data-baseweb="select"] > div,
-[data-baseweb="popover"], [data-baseweb="menu"] {
-    background:#263441 !important; color:#fff !important;
-}
-[data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#fff !important; }
-[data-testid="stAlert"] { background:#263441 !important; color:#fff !important; border-color:#d9e2ec !important; }
-div.stButton > button, [data-testid="stFormSubmitButton"] button {
-    min-height:4.2rem !important; font-size:1.2rem !important; font-weight:800 !important;
-    border-radius:14px !important; border:2px solid #f5c542 !important;
-    background:#f5c542 !important; color:#111 !important; -webkit-text-fill-color:#111 !important;
-}
-div.stButton > button *, [data-testid="stFormSubmitButton"] button * {
-    color:#111 !important; -webkit-text-fill-color:#111 !important;
-}
-[data-testid="stToggle"] label { color:#fff !important; }
-hr { border-color:#667788 !important; }
+[data-baseweb="popover"], [data-baseweb="menu"] { background:#202820 !important; color:#f6f7f4 !important; border-color:#475043 !important; }
+[data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#f6f7f4 !important; }
+[data-testid="stAlert"] { background:#202820 !important; color:#f6f7f4 !important; border-color:#475043 !important; }
+div.stButton > button, [data-testid="stFormSubmitButton"] button { min-height:3.4rem !important; font-size:1rem !important; font-weight:750 !important; border-radius:13px !important; border:1px solid #c8ee60 !important; background:#c8ee60 !important; color:#17200e !important; -webkit-text-fill-color:#17200e !important; }
+div.stButton > button *, [data-testid="stFormSubmitButton"] button * { color:#17200e !important; -webkit-text-fill-color:#17200e !important; }
+[data-testid="stToggle"] label { color:#f6f7f4 !important; }
+[data-testid="stTabs"] button[aria-selected="true"] { color:#d4f77e !important; border-bottom-color:#c8ee60 !important; }
+hr { border-color:#394235 !important; }
 """
 
 st.markdown(
     """
     <style>
-    :root { --ink:#111111; --muted:#333333; --line:#222222; }
-    html, body, [class*="css"] { font-family:Arial,sans-serif; color:var(--ink); }
-    .stApp, [data-testid="stSidebar"] { background:#fff; color:#111; }
-    [data-testid="stSidebar"] { border-right:2px solid var(--line); }
-    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:#111; }
-    [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stSidebarContent"] { background:#fff !important; color:#111 !important; }
-    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *, label, label * { color:#111 !important; opacity:1 !important; }
-    [data-baseweb="select"] > div, [data-baseweb="popover"], [data-baseweb="menu"] { background:#fff !important; color:#111 !important; }
-    [data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#111 !important; }
-    input, textarea, [data-baseweb="input"] > div { background:#fff !important; color:#111 !important; }
-    [data-testid="stRadio"] label, [data-testid="stCheckbox"] label, [data-testid="stToggle"] label { color:#111 !important; }
-    h1,h2,h3 { font-family:Arial,sans-serif !important; letter-spacing:-.025em; color:#111 !important; }
-    h1 { font-size:2.5rem !important; }
-    .eyebrow { color:#111; text-transform:uppercase; font-size:.78rem; letter-spacing:.12em; font-weight:700; }
-    .hero { padding:1.5rem 0 1rem; }
-    .hero h1 { margin:.35rem 0 .45rem; }
-    .hero p { color:#222; font-size:1.08rem; max-width:700px; }
-    .card { background:#fff; border:2px solid #111; border-radius:14px; padding:1.2rem 1.35rem; }
-    .card-title { font-family:Arial,sans-serif; font-weight:700; font-size:1.15rem; margin-bottom:.8rem; }
-    .metric-label { color:#222; font-size:.95rem; margin-bottom:.2rem; }
-    .metric-value { font-family:Arial,sans-serif; font-weight:800; font-size:1.8rem; }
-    .metric-note { color:#222; font-size:.9rem; margin-top:.15rem; }
-    .fare { font-family:Arial,sans-serif; font-size:2.3rem; font-weight:800; }
-    .pill { display:inline-block; background:#fff; color:#111; border:1px solid #111; border-radius:99px; padding:.3rem .65rem; font-size:.82rem; font-weight:700; }
-    .stop { border-left:2px solid #111; padding:0 0 .9rem 1rem; margin-left:.4rem; position:relative; }
-    .stop:before { content:''; position:absolute; width:9px;height:9px;left:-5.5px;top:4px;border-radius:50%;background:#111; }
-    .stop small { color:#222; }
-    .receipt { background:#fff; border:2px dashed #111; border-radius:14px; padding:1.2rem; }
-    div.stButton > button[kind="primary"], div.stButton > button[kind="primary"] *,
-    [data-testid="stFormSubmitButton"] button, [data-testid="stFormSubmitButton"] button * {
-        background:#111; color:#fff !important; -webkit-text-fill-color:#fff !important; border-color:#111;
-    }
-    div.stButton > button[kind="primary"] { border:2px solid #111; border-radius:10px; min-height:3.2rem; font-size:1.05rem; font-weight:700; }
-    div.stButton > button { border:2px solid #111; border-radius:10px; color:#111; min-height:2.8rem; font-weight:600; }
-    .fine { font-size:.9rem; color:#222; }
-    [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] p { color:#111; }
-    hr { border-color:#111; }
-    [data-testid="stMetricValue"] { color:#111; }
-    [data-testid="stAlert"] { background:#fff; color:#111; border:2px solid #111; }
+    :root { --ink:#20251d; --muted:#62695d; --line:#e2e6dd; --accent:#c8ee60; --accent-strong:#a9d83c; --surface:#fff; --canvas:#f5f7f1; }
+    html, body, [class*="css"] { font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); }
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stSidebar"], [data-testid="stSidebarContent"] { background:var(--canvas) !important; color:var(--ink) !important; }
+    [data-testid="stSidebar"] { border-right:1px solid var(--line); }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:var(--ink); }
+    [data-testid="stAppViewContainer"] .main .block-container { max-width:1240px; padding:1.2rem 2rem 4rem; }
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *, label, label * { color:var(--ink) !important; opacity:1 !important; font-weight:600; }
+    [data-baseweb="select"] > div, [data-baseweb="popover"], [data-baseweb="menu"] { background:var(--surface) !important; color:var(--ink) !important; border-color:var(--line) !important; }
+    [data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:var(--ink) !important; }
+    input, textarea, [data-baseweb="input"] > div { background:var(--surface) !important; color:var(--ink) !important; border-color:var(--line) !important; border-radius:12px !important; }
+    input:focus, textarea:focus, [data-baseweb="input"] > div:focus-within { border-color:var(--accent-strong) !important; box-shadow:0 0 0 3px #c8ee6038 !important; }
+    [data-testid="stRadio"] label, [data-testid="stCheckbox"] label, [data-testid="stToggle"] label { color:var(--ink) !important; }
+    h1,h2,h3 { font-family:inherit !important; letter-spacing:-.035em; color:var(--ink) !important; }
+    h1 { font-size:2.35rem !important; font-weight:780 !important; }
+    h2 { font-weight:740 !important; }
+    .eyebrow { color:var(--muted); text-transform:uppercase; font-size:.72rem; letter-spacing:.13em; font-weight:800; }
+    .hero { padding:1.15rem 0 1.15rem; }
+    .hero h1 { margin:.3rem 0 .35rem; }
+    .hero p { color:var(--muted); font-size:1.02rem; max-width:740px; }
+    .card { background:var(--surface); border:1px solid var(--line); border-radius:20px; padding:1.2rem 1.35rem; box-shadow:0 5px 18px #1a291008; }
+    .card-title { font-family:inherit; font-weight:750; font-size:1.12rem; margin-bottom:.8rem; }
+    .metric-label { color:var(--muted); font-size:.9rem; margin-bottom:.2rem; }
+    .metric-value { font-family:inherit; font-weight:800; font-size:1.8rem; }
+    .metric-note { color:var(--muted); font-size:.9rem; margin-top:.15rem; }
+    .fare { font-family:inherit; font-size:2.25rem; font-weight:820; letter-spacing:-.04em; }
+    .pill { display:inline-block; background:#f0f7dc; color:#35451a; border:1px solid #deedb8; border-radius:99px; padding:.32rem .7rem; font-size:.8rem; font-weight:750; }
+    .stop { border-left:2px solid var(--accent-strong); padding:0 0 .9rem 1rem; margin-left:.4rem; position:relative; }
+    .stop:before { content:''; position:absolute; width:10px;height:10px;left:-6px;top:4px;border-radius:50%;background:var(--accent-strong); }
+    .stop small { color:var(--muted); }
+    .receipt { background:var(--surface); border:1px dashed #aab29f; border-radius:18px; padding:1.2rem; }
+    div.stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] button { background:var(--accent) !important; color:#20251d !important; -webkit-text-fill-color:#20251d !important; border:1px solid var(--accent) !important; }
+    div.stButton > button[kind="primary"] *, [data-testid="stFormSubmitButton"] button * { color:#20251d !important; -webkit-text-fill-color:#20251d !important; }
+    div.stButton > button, [data-testid="stFormSubmitButton"] button, [data-testid="stLinkButton"] a { min-height:3.15rem; border:1px solid var(--line); border-radius:13px; color:var(--ink); font-weight:700; transition:transform .15s ease, box-shadow .15s ease; }
+    div.stButton > button:hover, [data-testid="stFormSubmitButton"] button:hover, [data-testid="stLinkButton"] a:hover { transform:translateY(-1px); box-shadow:0 6px 16px #1a29101a; border-color:var(--accent-strong); }
+    [data-testid="stTabs"] [role="tablist"] { gap:.35rem; border-bottom:1px solid var(--line); }
+    [data-testid="stTabs"] button { padding:.75rem 1rem; color:var(--muted); font-weight:700; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:var(--ink) !important; border-bottom:3px solid var(--accent-strong) !important; }
+    [data-testid="stMetric"] { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:.8rem 1rem; box-shadow:0 4px 14px #1a291008; }
+    [data-testid="stMetricValue"] { color:var(--ink); font-weight:800; }
+    [data-testid="stAlert"] { border:1px solid var(--line); border-radius:14px; }
+    [data-testid="stVerticalBlockBorderWrapper"] > div { background:var(--surface); border-color:var(--line) !important; border-radius:18px !important; }
+    hr { border-color:var(--line); }
+    .taxiya-brand { display:flex; align-items:center; gap:.65rem; font-size:1.22rem; font-weight:850; letter-spacing:-.04em; color:var(--ink); }
+    .taxiya-brand-mark { display:inline-grid; place-items:center; width:2.35rem; height:2.35rem; border-radius:12px; background:var(--accent); font-size:1.3rem; }
+    .top-role { display:inline-flex; align-items:center; border:1px solid var(--line); background:var(--surface); border-radius:99px; padding:.45rem .85rem; font-weight:750; }
     @media (max-width: 768px) {
-        [data-testid="stAppViewContainer"] .main .block-container { padding:1rem .8rem 5rem; max-width:100%; }
+        [data-testid="stAppViewContainer"] .main .block-container { padding:1rem .85rem 5rem; max-width:100%; }
         [data-testid="stHorizontalBlock"] { flex-wrap:wrap; gap:.65rem; }
         [data-testid="stHorizontalBlock"] > [data-testid="column"] { min-width:min(100%, 260px) !important; flex:1 1 100% !important; }
         h1 { font-size:1.8rem !important; line-height:1.15 !important; }
         h2 { font-size:1.45rem !important; }
         h3 { font-size:1.2rem !important; }
-        div.stButton > button, [data-testid="stFormSubmitButton"] button { min-height:3.5rem; width:100%; font-size:1.05rem; }
+        div.stButton > button, [data-testid="stFormSubmitButton"] button, [data-testid="stLinkButton"] a { min-height:3.45rem; width:100%; font-size:1rem; }
         [data-testid="stAudioInput"] { width:100%; min-height:4rem; }
         [data-testid="stMetric"] { padding:.7rem .4rem; }
     }
@@ -1101,7 +1097,7 @@ phone_logged_in = bool(verified_phone)
 is_real_user = oidc_logged_in or phone_logged_in
 
 if not is_real_user and (oidc_enabled or phone_auth_enabled):
-    st.markdown("## 🚕 TAXIYA")
+    st.markdown("<div class='taxiya-brand'><span class='taxiya-brand-mark'>🚕</span> TAXIYA</div>", unsafe_allow_html=True)
     login_subtitle = "Choisissez votre profil et connectez-vous avec votre numéro." if phone_auth_enabled else "Choisissez votre profil puis connectez-vous."
     header("", "Connexion rapide", login_subtitle)
     login_role_labels = {
@@ -1179,7 +1175,7 @@ if not is_real_user and (oidc_enabled or phone_auth_enabled):
 
 if not is_real_user:
     if not st.session_state.get("demo_access", False) or not st.session_state.get("demo_phone"):
-        st.markdown("## 🚕 TAXIYA")
+        st.markdown("<div class='taxiya-brand'><span class='taxiya-brand-mark'>🚕</span> TAXIYA</div>", unsafe_allow_html=True)
         header("", "Connexion", "Choisissez votre profil et entrez votre numéro.")
         st.info("En mode démonstration, le numéro n’est pas confirmé par SMS.")
         with st.form("demo_phone_entry_form"):
@@ -1232,17 +1228,17 @@ driver_night_mode = active_role == "driver" and st.session_state.get("driver_nig
 if driver_night_mode:
     st.markdown(f"<style>{DRIVER_DARK_CSS}</style>", unsafe_allow_html=True)
 
-with st.container():
+with st.container(border=True):
     nav_logo, nav_role, nav_night, nav_exit = st.columns([1.6, 1.5, 1.0, 1.1])
     with nav_logo:
-        st.markdown("### 🚕 TAXIYA")
+        st.markdown("<div class='taxiya-brand'><span class='taxiya-brand-mark'>🚕</span> TAXIYA</div>", unsafe_allow_html=True)
     with nav_role:
-        st.markdown(f"### {mode}")
+        st.markdown(f"<div class='top-role'>{html.escape(mode)}</div>", unsafe_allow_html=True)
     with nav_night:
         if active_role == "driver":
             st.toggle("🌙 Nuit", key="driver_night_mode")
     with nav_exit:
-        exit_label = "Changer de profil / Déconnexion"
+        exit_label = "↩ Changer de profil"
         if st.button(exit_label, key="top_exit_button", use_container_width=True):
             if oidc_logged_in:
                 st.logout()

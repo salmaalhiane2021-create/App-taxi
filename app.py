@@ -22,21 +22,21 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 DRIVER_DARK_CSS = """
-[data-testid="stAppViewContainer"], [data-testid="stHeader"], .stApp { background:#131813 !important; color:#f6f7f4 !important; }
+[data-testid="stAppViewContainer"], [data-testid="stHeader"], .stApp { background:#0b0b0b !important; color:#fff !important; }
 [data-testid="stMarkdownContainer"], [data-testid="stMarkdownContainer"] *,
 [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *,
-[data-testid="stMetricValue"], [data-testid="stMetricLabel"] { color:#f6f7f4 !important; }
-.hero p, .eyebrow, .fine, .metric-label, .metric-note, .stop small { color:#c4c9bf !important; }
-.card, .receipt, [data-testid="stVerticalBlockBorderWrapper"] > div { background:#1c241b !important; color:#f6f7f4 !important; border-color:#394235 !important; }
+[data-testid="stMetricValue"], [data-testid="stMetricLabel"] { color:#fff !important; }
+.hero p, .eyebrow, .fine, .metric-label, .metric-note, .stop small { color:#bdbdbd !important; }
+.card, .receipt, [data-testid="stVerticalBlockBorderWrapper"] > div { background:#191919 !important; color:#fff !important; border-color:#333 !important; }
 input, textarea, [data-baseweb="input"] > div, [data-baseweb="select"] > div,
-[data-baseweb="popover"], [data-baseweb="menu"] { background:#202820 !important; color:#f6f7f4 !important; border-color:#475043 !important; }
-[data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#f6f7f4 !important; }
-[data-testid="stAlert"] { background:#202820 !important; color:#f6f7f4 !important; border-color:#475043 !important; }
-div.stButton > button, [data-testid="stFormSubmitButton"] button { min-height:3.4rem !important; font-size:1rem !important; font-weight:750 !important; border-radius:13px !important; border:1px solid #c8ee60 !important; background:#c8ee60 !important; color:#17200e !important; -webkit-text-fill-color:#17200e !important; }
-div.stButton > button *, [data-testid="stFormSubmitButton"] button * { color:#17200e !important; -webkit-text-fill-color:#17200e !important; }
-[data-testid="stToggle"] label { color:#f6f7f4 !important; }
-[data-testid="stTabs"] button[aria-selected="true"] { color:#d4f77e !important; border-bottom-color:#c8ee60 !important; }
-hr { border-color:#394235 !important; }
+[data-baseweb="popover"], [data-baseweb="menu"] { background:#191919 !important; color:#fff !important; border-color:#444 !important; }
+[data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"] { color:#fff !important; }
+[data-testid="stAlert"] { background:#191919 !important; color:#fff !important; border-color:#444 !important; }
+div.stButton > button, [data-testid="stFormSubmitButton"] button { min-height:3.5rem !important; font-size:1rem !important; font-weight:750 !important; border-radius:12px !important; border:1px solid #fff !important; background:#fff !important; color:#111 !important; -webkit-text-fill-color:#111 !important; }
+div.stButton > button *, [data-testid="stFormSubmitButton"] button * { color:#111 !important; -webkit-text-fill-color:#111 !important; }
+[data-testid="stToggle"] label { color:#fff !important; }
+[data-testid="stTabs"] button[aria-selected="true"] { color:#fff !important; border-bottom-color:#fff !important; }
+hr { border-color:#333 !important; }
 """
 
 st.markdown(
@@ -109,6 +109,59 @@ st.markdown(
         div.stButton > button, [data-testid="stFormSubmitButton"] button, [data-testid="stLinkButton"] a { min-height:3.45rem; width:100%; font-size:1rem; }
         [data-testid="stAudioInput"] { width:100%; min-height:4rem; }
         [data-testid="stMetric"] { padding:.7rem .4rem; }
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# Style TAXIYA: contraste noir/blanc, grille propre et actions de réservation visibles.
+st.markdown(
+    """
+    <style>
+    :root { --ink:#111111; --muted:#666666; --line:#e4e4e4; --accent:#111111; --accent-strong:#111111; --surface:#ffffff; --canvas:#f5f5f5; }
+    html, body, [class*="css"] { color:#111 !important; font-family:Inter,Arial,sans-serif !important; }
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"], [data-testid="stSidebar"], [data-testid="stSidebarContent"] { background:#f5f5f5 !important; color:#111 !important; }
+    [data-testid="stAppViewContainer"] .main .block-container { max-width:1380px !important; padding:1rem 1.5rem 3rem !important; }
+    [data-testid="stWidgetLabel"], [data-testid="stWidgetLabel"] *, label, label * { color:#111 !important; opacity:1 !important; font-weight:650 !important; }
+    [data-baseweb="select"] > div, [data-baseweb="popover"], [data-baseweb="menu"], [data-baseweb="input"] > div { background:#fff !important; color:#111 !important; border-color:#d6d6d6 !important; border-radius:12px !important; }
+    [data-baseweb="select"] *, [data-baseweb="menu"] *, [role="option"], input, textarea { color:#111 !important; }
+    input, textarea { background:#fff !important; border-radius:12px !important; }
+    h1,h2,h3 { color:#111 !important; font-family:Inter,Arial,sans-serif !important; letter-spacing:-.04em !important; }
+    h1 { font-weight:800 !important; font-size:2.25rem !important; }
+    h2,h3 { font-weight:760 !important; }
+    .hero { padding:.5rem 0 .8rem !important; }
+    .hero p { color:#666 !important; font-size:.96rem !important; }
+    .card { background:#fff !important; border:1px solid #e3e3e3 !important; border-radius:18px !important; box-shadow:0 5px 20px #0000000a !important; }
+    .receipt { background:#fff !important; border:1px dashed #888 !important; border-radius:16px !important; }
+    .fare-card { background:#111 !important; color:#fff !important; border:0 !important; border-radius:20px !important; padding:1.25rem !important; box-shadow:0 8px 24px #0002 !important; }
+    .fare-card .metric-label, .fare-card .fine, .fare-card .fare { color:#fff !important; }
+    .fare-card .metric-label, .fare-card .fine { opacity:.78; }
+    .fare-card .fare { font-size:2.65rem !important; font-weight:850 !important; }
+    .pill { background:#f1f1f1 !important; color:#111 !important; border:0 !important; border-radius:99px !important; font-weight:750 !important; }
+    div.stButton > button, [data-testid="stFormSubmitButton"] button, [data-testid="stLinkButton"] a { border-radius:12px !important; min-height:3.2rem !important; border:1px solid #111 !important; background:#fff !important; color:#111 !important; font-weight:750 !important; box-shadow:none !important; }
+    div.stButton > button[kind="primary"], [data-testid="stFormSubmitButton"] button, [data-testid="stLinkButton"] a[kind="primary"] { background:#111 !important; color:#fff !important; -webkit-text-fill-color:#fff !important; border-color:#111 !important; }
+    div.stButton > button[kind="primary"] *, [data-testid="stFormSubmitButton"] button * { color:#fff !important; -webkit-text-fill-color:#fff !important; }
+    div.stButton > button:hover, [data-testid="stFormSubmitButton"] button:hover { background:#333 !important; color:#fff !important; border-color:#333 !important; }
+    [data-testid="stTabs"] [role="tablist"] { gap:.25rem; border-bottom:1px solid #ddd; }
+    [data-testid="stTabs"] button { color:#666 !important; font-weight:700 !important; }
+    [data-testid="stTabs"] button[aria-selected="true"] { color:#111 !important; border-bottom:3px solid #111 !important; }
+    [data-testid="stMetric"], .dashboard-kpi { background:#fff !important; border:1px solid #e3e3e3 !important; border-radius:15px !important; box-shadow:none !important; }
+    .dashboard-kpi span { color:#666 !important; }
+    .dashboard-kpi strong { color:#111 !important; }
+    [data-testid="stVerticalBlockBorderWrapper"] > div { background:#fff !important; border-color:#e3e3e3 !important; border-radius:16px !important; }
+    [data-testid="stExpander"] { background:#fff !important; border:1px solid #e5e5e5 !important; border-radius:14px !important; }
+    [data-testid="stAlert"] { background:#fff !important; border-radius:12px !important; border:1px solid #ddd !important; color:#111 !important; }
+    .taxiya-brand { color:#111 !important; font-weight:850 !important; }
+    .taxiya-brand-mark { background:#111 !important; color:#fff !important; border-radius:10px !important; }
+    .top-role { background:#111 !important; color:#fff !important; border:0 !important; border-radius:99px !important; }
+    .driver-status { border-radius:14px !important; box-shadow:none !important; }
+    .dashboard-grid { grid-template-columns:repeat(auto-fit,minmax(150px,1fr)) !important; }
+    @media (max-width:768px) {
+        [data-testid="stAppViewContainer"] .main .block-container { padding:.75rem .75rem 3rem !important; }
+        h1 { font-size:1.8rem !important; }
+        div.stButton > button, [data-testid="stFormSubmitButton"] button, [data-testid="stLinkButton"] a { min-height:3.6rem !important; width:100% !important; }
+        .fare-card .fare { font-size:2.2rem !important; }
     }
     </style>
     """,
@@ -1340,7 +1393,7 @@ if mode == "🧳 Voyageur":
         minutes = max(10, round(distance_km * 2.5))
         fx_fare = fare_mad / RATES[currency]
         st.markdown(
-            f'<div class="card" style="margin:.8rem 0">'
+            f'<div class="card fare-card" style="margin:.8rem 0">'
             f'<div class="metric-label">🚕 Prix estimé · {taxi_type}</div>'
             f'<div class="fare">{money(fx_fare, currency)}</div>'
             f'<div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min de trajet</div>'
@@ -1481,52 +1534,50 @@ if mode == "🧳 Voyageur":
                 st.info("Votre demande est visible aux chauffeurs sur ce serveur. Configurez Supabase et la table ride_requests pour la partager entre serveurs et la conserver après redémarrage.")
             st.caption("Le prix est estimatif. Le paiement reste à confirmer avec le chauffeur.")
 
-        st.write("")
-        st.markdown("### Donner un avis sur le chauffeur")
-        if st.session_state.get("last_review_id") == receipt["id"]:
-            st.success("Merci pour votre avis.")
-        with st.form(f"driver_review_{receipt['id']}"):
-            stars = st.radio(
-                "Votre note",
-                [1, 2, 3, 4, 5],
-                index=4,
-                format_func=lambda value: "★" * value + "☆" * (5 - value),
-                horizontal=True,
-            )
-            review_comment = st.text_area("Votre commentaire", max_chars=500, placeholder="Écrivez votre avis sur le trajet…")
-            review_submit = st.form_submit_button("Envoyer mon avis", type="primary")
-        if review_submit:
-            if not review_comment.strip():
-                st.warning("Ajoutez un commentaire pour envoyer votre avis.")
-            else:
-                st.session_state.reviews.append({
-                    "ride_id": receipt["id"],
-                    "stars": stars,
-                    "comment": review_comment.strip(),
-                })
-                st.session_state.last_review_id = receipt["id"]
-                st.rerun()
-        st.caption("Avis de démonstration : ils sont conservés uniquement pendant cette session.")
-
-        if st.session_state.get("last_report_id") != receipt["id"]:
-            with st.form(f"traveller_report_{receipt['id']}"):
-                st.markdown("### Signaler un problème · بلّغ على مشكل")
-                report_kind = st.selectbox(
-                    "Motif · السبب",
-                    ["Retard · تأخير", "Prix · الثمن", "Conduite · السياقة", "Sécurité · السلامة", "Autre · شي حاجة أخرى"],
-                    key=f"traveller_report_kind_{receipt['id']}",
+        with st.expander("⭐ Donner un avis", expanded=False):
+            if st.session_state.get("last_review_id") == receipt["id"]:
+                st.success("Merci pour votre avis.")
+            with st.form(f"driver_review_{receipt['id']}"):
+                stars = st.radio(
+                    "Votre note",
+                    [1, 2, 3, 4, 5],
+                    index=4,
+                    format_func=lambda value: "★" * value + "☆" * (5 - value),
+                    horizontal=True,
                 )
-                report_note = st.text_input("Détail (facultatif) · شرح صغير", max_chars=240, key=f"traveller_report_note_{receipt['id']}")
-                report_submit = st.form_submit_button("Envoyer le signalement · صيفط البلاغ")
-            if report_submit:
-                st.session_state.ride_reports.append({
-                    "ride_id": receipt["id"], "by": "traveller", "kind": report_kind,
-                    "note": report_note.strip(), "created_at": datetime.now().astimezone().isoformat(),
-                })
-                st.session_state.last_report_id = receipt["id"]
-                st.rerun()
-        else:
-            st.success("Signalement enregistré · البلاغ تسجل")
+                review_comment = st.text_area("Votre commentaire", max_chars=500, placeholder="Votre avis sur le trajet…")
+                review_submit = st.form_submit_button("Envoyer mon avis", type="primary")
+            if review_submit:
+                if not review_comment.strip():
+                    st.warning("Ajoutez un commentaire pour envoyer votre avis.")
+                else:
+                    st.session_state.reviews.append({
+                        "ride_id": receipt["id"],
+                        "stars": stars,
+                        "comment": review_comment.strip(),
+                    })
+                    st.session_state.last_review_id = receipt["id"]
+                    st.rerun()
+
+        with st.expander("⚠️ Signaler un problème", expanded=False):
+            if st.session_state.get("last_report_id") != receipt["id"]:
+                with st.form(f"traveller_report_{receipt['id']}"):
+                    report_kind = st.selectbox(
+                        "Motif",
+                        ["Retard · تأخير", "Prix · الثمن", "Conduite · السياقة", "Sécurité · السلامة", "Autre · شي حاجة أخرى"],
+                        key=f"traveller_report_kind_{receipt['id']}",
+                    )
+                    report_note = st.text_input("Détail facultatif", max_chars=240, key=f"traveller_report_note_{receipt['id']}")
+                    report_submit = st.form_submit_button("Envoyer le signalement · صيفط البلاغ")
+                if report_submit:
+                    st.session_state.ride_reports.append({
+                        "ride_id": receipt["id"], "by": "traveller", "kind": report_kind,
+                        "note": report_note.strip(), "created_at": datetime.now().astimezone().isoformat(),
+                    })
+                    st.session_state.last_report_id = receipt["id"]
+                    st.rerun()
+            else:
+                st.success("Signalement enregistré · البلاغ تسجل")
 
 elif mode == "🚕 Chauffeur":
     is_darija = st.session_state.get("driver_interface_language", "Français") == "Darija"

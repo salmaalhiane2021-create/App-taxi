@@ -51,6 +51,24 @@ verify_service_sid = "VA..."
 
 Le chauffeur saisit son numéro au format international (un numéro marocain commençant par `06` ou `07` est converti automatiquement), reçoit un code à usage unique, puis accède à l’application sans formulaire d’inscription. L’envoi des SMS dépend du compte Twilio, de ses tarifs et de ses limites. Sans Twilio ni OIDC configuré, l’accès démo demande un numéro mais ne le vérifie pas par SMS; les données démo restent limitées à la session.
 
+### Rôles chauffeur et propriétaire
+
+Il n’y a plus de sélecteur de rôle général. En connexion téléphone vérifiée, les numéros listés sous `[roles]` reçoivent l’espace indiqué; tout autre numéro arrive dans l’espace Voyageur. Pour la démo, les espaces Chauffeur et Propriétaire restent verrouillés par deux PIN distincts à quatre chiffres. Configurez des PIN différents et des numéros professionnels précis dans les **Secrets** Streamlit :
+
+```toml
+[roles]
+driver_pin = "4821"
+owner_pin = "7354"
+
+[roles.driver_registry]
+"+212600000001" = "AGREMENT-CHAUFFEUR-001"
+
+[roles.owner_registry]
+"+212600000002" = "FLOTTE-PROPRIETAIRE-001"
+```
+
+Remplacez les numéros, références d’agrément/flotte et PIN d’exemple par vos valeurs privées; ne commitez pas ces secrets. Chaque téléphone n’ouvre l’espace professionnel que si son numéro et une référence d’agrément ou de flotte figurent ensemble dans le registre configuré. L’en-tête supérieur affiche le rôle, le statut, la langue, le mode nuit chauffeur et la déconnexion. L’espace chauffeur utilise des onglets pour Courses, Gains, Bonus & Carburant et Traducteur.
+
 ### Sauvegarde des courses et dépenses
 
 Les enregistrements vocaux reçus par l’application restent en attente dans la session si la transcription ou la sauvegarde cloud échoue. Pour une conservation sécurisée après la fin de session des courses, dépenses et données propriétaire, créez les tables Supabase avec le script [`supabase_driver_entries.sql`](supabase_driver_entries.sql), puis configurez côté serveur :

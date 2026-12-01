@@ -1,6 +1,7 @@
 import uuid
 import math
 import html
+import hmac
 import io
 import re
 import threading
@@ -19,11 +20,8 @@ st.set_page_config(
     page_title="TAXIYA · Mobilité au Maroc",
     page_icon="🚕",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
-
-selected_mode_for_style = st.session_state.get("app_mode", "🧳 Voyageur")
-driver_night_mode = selected_mode_for_style == "🚕 Chauffeur" and st.session_state.get("driver_night_mode", True)
 DRIVER_DARK_CSS = """
 [data-testid="stAppViewContainer"], [data-testid="stHeader"],
 [data-testid="stSidebar"], [data-testid="stSidebarContent"], .stApp {
@@ -109,10 +107,6 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-if driver_night_mode:
-    st.markdown(f"<style>{DRIVER_DARK_CSS}</style>", unsafe_allow_html=True)
-
-
 RATES = {
     "MAD": 1.0, "EUR": 10.85, "USD": 10.02, "GBP": 12.75, "CHF": 11.35,
     "CAD": 7.25, "AUD": 6.55, "NZD": 6.05, "JPY": 0.067, "CNY": 1.39,
@@ -424,6 +418,38 @@ def optional_secret(name, section=None):
         return str(values.get(name, "")).strip()
     except Exception:
         return ""
+
+
+def configured_role_for_phone(phone_number):
+    if not phone_number:
+        return "traveller"
+    try:
+        role_settings = st.secrets.get("roles", {})
+    except Exception:
+        role_settings = {}
+    for role in ("driver", "owner"):
+        registry = role_settings.get(f"{role}_registry", {})
+        if not isinstance(registry, dict):
+            registry = {}
+        for number, trusted_id in registry.items():
+            try:
+                normalized_number = normalize_phone_number(str(number))
+            except ValueError:
+                continue
+            if phone_number == normalized_number and str(trusted_id).strip():
+                return role
+    return "traveller"
+
+
+def verify_demo_role_pin(role, pin):
+    expected_pin = optional_secret(f"{role}_pin", "roles")
+    return bool(
+        expected_pin
+        and len(expected_pin) == 4
+        and pin.isdigit()
+        and len(pin) == 4
+        and hmac.compare_digest(pin, expected_pin)
+    )
 
 
 def twilio_auth_configured():
@@ -1164,76 +1190,89 @@ else:
         )
 st.session_state.is_real_user = is_real_user
 
-with st.sidebar:
-    st.markdown("## 🚕 TAXIYA")
-    if is_real_user:
-        account_name = verified_phone or getattr(st.user, "name", "") or getattr(st.user, "email", "")
-        if account_name:
-            st.caption(account_name)
-        if st.button("Se déconnecter", use_container_width=True):
+ROLE_MODE = {
+    "traveller": "🧳 Voyageur",
+    "driver": "🚕 Chauffeur",
+    "owner": "🧾 Propriétaire",
+}
+if is_real_user:
+    active_role = configured_role_for_phone(verified_phone) if phone_logged_in else "traveller"
+else:
+    active_role = st.session_state.get("demo_role", "traveller")
+    if active_role not in ROLE_MODE:
+        active_role = "traveller"
+st.session_state.active_role = active_role
+mode = ROLE_MODE[active_role]
+driver_night_mode = active_role == "driver" and st.session_state.get("driver_night_mode", True)
+if driver_night_mode:
+    st.markdown(f"<style>{DRIVER_DARK_CSS}</style>", unsafe_allow_html=True)
+
+if not is_real_user:
+    with st.expander("🔐 Accès de démonstration Chauffeur / Propriétaire", expanded=False):
+        st.caption("Le Voyageur s’ouvre directement. Les deux espaces professionnels demandent un PIN secret configuré par l’administrateur.")
+        demo_driver_col, demo_owner_col = st.columns(2)
+        for role, column, title in (
+            ("driver", demo_driver_col, "🚕 Accès Chauffeur"),
+            ("owner", demo_owner_col, "🧾 Accès Propriétaire"),
+        ):
+            with column:
+                if not optional_secret(f"{role}_pin", "roles"):
+                    st.caption(f"{title} · PIN à configurer dans les Secrets Streamlit.")
+                    continue
+                with st.form(f"demo_{role}_pin_form"):
+                    role_pin = st.text_input("Code PIN à 4 chiffres", type="password", max_chars=4, key=f"demo_{role}_pin")
+                    unlock_role = st.form_submit_button(title, use_container_width=True)
+                if unlock_role:
+                    attempts_key = f"demo_{role}_pin_attempts"
+                    attempts = st.session_state.get(attempts_key, 0)
+                    if attempts >= 5:
+                        st.error("Trop d’essais. Rechargez la démo pour réessayer.")
+                    elif verify_demo_role_pin(role, role_pin):
+                        st.session_state.demo_role = role
+                        st.session_state.pop(attempts_key, None)
+                        st.rerun()
+                    else:
+                        st.session_state[attempts_key] = attempts + 1
+                        st.warning("Code incorrect.")
+        if active_role != "traveller" and st.button("Quitter l’espace professionnel", key="leave_demo_role"):
+            st.session_state.demo_role = "traveller"
+            st.rerun()
+
+with st.container():
+    nav_logo, nav_role, nav_night, nav_exit = st.columns([1.6, 1.5, 1.0, 1.1])
+    with nav_logo:
+        st.markdown("### 🚕 TAXIYA")
+    with nav_role:
+        st.markdown(f"### {mode}")
+    with nav_night:
+        if active_role == "driver":
+            st.toggle("🌙 Nuit", key="driver_night_mode")
+    with nav_exit:
+        exit_label = "Déconnexion" if is_real_user else "Changer de numéro"
+        if st.button(exit_label, key="top_exit_button", use_container_width=True):
             if oidc_logged_in:
                 st.logout()
-            st.session_state.pop("verified_phone", None)
-            st.session_state.pop("active_user_id", None)
+            for key in (
+                "verified_phone", "active_user_id", "demo_phone", "demo_role",
+                "driver_destination", "driver_destination_confirmed", "driver_course_draft",
+                "driver_course_confirmed", "driver_pending_audio", "driver_pending_kind",
+                "owner_demo_mode", "owner_data_source", "accepted_ride_request_id",
+            ):
+                st.session_state.pop(key, None)
+            st.session_state.demo_access = False
             st.session_state.driver_voice_entries = []
             st.session_state.driver_finance_records = []
             st.session_state.driver_finance_user_id = None
-            st.session_state.owner_records = []
-            st.session_state.owner_demo_records = []
-            st.session_state.pop("owner_demo_mode", None)
-            st.session_state.pop("owner_data_source", None)
-            st.session_state.driver_grand_departures = []
-            st.session_state.driver_pending_audio = None
-            st.session_state.driver_pending_kind = None
-            st.session_state.driver_history_loaded = False
-            st.session_state.driver_history_attempted = False
             st.session_state.driver_finance_loaded = False
             st.session_state.driver_finance_attempted = False
-            st.session_state.owner_history_loaded = False
-            st.session_state.owner_history_attempted = False
-            st.session_state.pop("driver_destination", None)
-            st.session_state.pop("driver_destination_confirmed", None)
-            st.session_state.pop("driver_course_draft", None)
-            st.session_state.pop("driver_course_confirmed", None)
-            st.rerun()
-    else:
-        st.caption(f"Profil · {st.session_state.get('demo_phone', '')}")
-        if st.button("Changer de numéro", use_container_width=True):
-            st.session_state.demo_access = False
-            st.session_state.pop("demo_phone", None)
-            st.session_state.pop("active_user_id", None)
-            st.session_state.driver_finance_records = []
-            st.session_state.driver_finance_user_id = None
-            st.session_state.driver_voice_entries = []
+            st.session_state.driver_history_loaded = False
+            st.session_state.driver_history_attempted = False
             st.session_state.owner_records = []
             st.session_state.owner_demo_records = []
-            st.session_state.pop("owner_demo_mode", None)
-            st.session_state.pop("owner_data_source", None)
+            st.session_state.owner_history_loaded = False
+            st.session_state.owner_history_attempted = False
             st.session_state.driver_grand_departures = []
-            st.session_state.driver_pending_audio = None
-            st.session_state.driver_pending_kind = None
-            st.session_state.pop("driver_destination", None)
-            st.session_state.pop("driver_destination_confirmed", None)
-            st.session_state.pop("driver_course_draft", None)
-            st.session_state.pop("driver_course_confirmed", None)
             st.rerun()
-    st.divider()
-    sidebar_darija = st.session_state.get("driver_interface_language", "Français") == "Darija"
-    if st.session_state.get("app_mode") == "🏨 Partenaires":
-        st.session_state.app_mode = "🧳 Voyageur"
-    mode = st.radio(
-        "Choisir l’espace",
-        ["🧳 Voyageur", "🚕 Chauffeur", "🧾 Propriétaire"],
-        label_visibility="collapsed",
-        key="app_mode",
-        format_func=lambda item: {
-            "🧳 Voyageur": "🧳 المسافر" if sidebar_darija else "🧳 Voyageur",
-            "🚕 Chauffeur": "🚕 السائق" if sidebar_darija else "🚕 Chauffeur",
-            "🧾 Propriétaire": "🧾 مول الطوموبيل" if sidebar_darija else "🧾 Propriétaire",
-        }[item],
-    )
-    if mode == "🚕 Chauffeur":
-        st.toggle("🌙 الوضع الليلي" if sidebar_darija else "🌙 Mode nuit", key="driver_night_mode")
 
 
 if mode == "🧳 Voyageur":
@@ -1514,621 +1553,609 @@ elif mode == "🚕 Chauffeur":
     top_net = sum(float(row["amount"]) if row["record_type"] == "revenue" else -float(row["amount"]) for row in top_today_rows)
     with top_earnings_col:
         st.metric(t("Gains nets du jour", "الصافي اليوم"), money(top_net))
-    driver_vehicle_type = st.radio(
-        t("Mon taxi", "نوع الطاكسي"),
-        ["Petit taxi", "Grand taxi"],
-        format_func=lambda value: t(value, "طاكسي صغير" if value == "Petit taxi" else "طاكسي كبير"),
-        horizontal=True,
-        key="driver_vehicle_type",
-    )
-
-    try:
-        driver_city_data = load_cities()
-        driver_city_names = sorted({city["name"] for city in driver_city_data.values()}, key=str.casefold)
-    except (requests.RequestException, ValueError, KeyError):
-        driver_city_names = sorted({city["name"] for city in FALLBACK_CITIES.values()}, key=str.casefold)
-    if not driver_city_names:
-        driver_city_names = ["Casablanca", "Rabat"]
-    current_city_col, target_city_col = st.columns(2)
-    with current_city_col:
-        driver_current_city = st.selectbox(t("Je suis à", "أنا فـ"), driver_city_names, key="driver_current_city")
-    with target_city_col:
-        driver_target_city = st.selectbox(
-            t("Je vais vers", "فين غادي"), driver_city_names,
-            key="driver_target_city",
-            help=t("Les courses de cette ville vers votre destination s’affichent.", "غادي يبانوا طلبات هاد المدينة لوجهتك."),
+    driver_courses_tab, driver_gains_tab, driver_bonus_tab, driver_translator_tab = st.tabs([
+        t("🚕 Courses", "🚕 الكورسات"),
+        t("💰 Mes gains", "💰 فلوسي"),
+        t("🎁 Bonus & Carburant", "🎁 البونيس والمازوط"),
+        t("🗣️ Traducteur", "🗣️ الترجمة"),
+    ])
+    with driver_courses_tab:
+        driver_vehicle_type = st.radio(
+            t("Mon taxi", "نوع الطاكسي"),
+            ["Petit taxi", "Grand taxi"],
+            format_func=lambda value: t(value, "طاكسي صغير" if value == "Petit taxi" else "طاكسي كبير"),
+            horizontal=True,
+            key="driver_vehicle_type",
         )
-    st.caption(t("Les nouvelles commandes s’actualisent automatiquement.", "الطلبات الجديدة كيتحدّثو بوحدهم."))
-    st.markdown("<div id='driver-rides'></div>", unsafe_allow_html=True)
 
-    @st.fragment(run_every="15s")
-    def render_driver_ride_requests(origin_city, destination_city, taxi_kind):
-        available_ride_requests = []
-        cloud_error = False
-        if supabase_storage_configured():
-            try:
-                available_ride_requests.extend(
-                    {**item, "_storage": "cloud"} for item in load_open_ride_requests_cloud()
-                )
-            except requests.RequestException:
-                cloud_error = True
-        store = shared_ride_request_store()
-        with store["lock"]:
-            local_requests = [item.copy() for item in store["items"] if item.get("status") == "open"]
-        cloud_ids = {str(item["id"]) for item in available_ride_requests}
-        available_ride_requests.extend(
-            {**item, "_storage": "memory"}
-            for item in local_requests if str(item["id"]) not in cloud_ids
-        )
-        if cloud_error and not local_requests:
-            st.warning(t("Les commandes ne sont pas disponibles. Vérifiez la connexion.", "الطلبات ما بايناش دابا. تأكد من الريزو."))
-        matching_requests = [
-            request for request in available_ride_requests
-            if request.get("origin_city", "").casefold() == origin_city.casefold()
-            and request.get("destination_city", "").casefold() == destination_city.casefold()
-            and request.get("taxi_type") == taxi_kind
-            and str(request.get("id")) not in st.session_state.setdefault("ignored_ride_request_ids", [])
-        ]
-        matching_requests.sort(key=lambda request: request.get("created_at", ""), reverse=True)
-        with st.container(border=True):
-            st.markdown(f"### 🛎️ {t('Commandes pour ma destination', 'طلبات لوجهتي')} · {len(matching_requests)}")
-            if not matching_requests:
-                st.caption(t("Aucune commande ouverte près de vous ne correspond à ce trajet et à ce taxi.", "ما كاين حتى طلب مفتوح حدّاك مناسب لهاد الطريق والطاكسي."))
-            for ride_request in matching_requests:
-                request_id = str(ride_request["id"])
-                card_col, accept_col, ignore_col = st.columns([3, 1, 1])
-                with card_col:
-                    st.markdown(
-                        f"<div class='card' style='padding:1rem;margin-bottom:.4rem'>"
-                        f"<div style='font-size:1.45rem;font-weight:800'>{html.escape(ride_request['origin_city'])} · {html.escape(ride_request['pickup_point'])}</div>"
-                        f"<div style='font-size:1.2rem'>🏁 {html.escape(ride_request['destination_city'])} · {html.escape(ride_request['dropoff_point'])}</div>"
-                        f"<div style='font-size:1.05rem'>👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])}</div>"
-                        f"<div class='fare' style='font-size:2rem;margin-top:.2rem'>{money(float(ride_request['fare_mad']))}</div></div>",
-                        unsafe_allow_html=True,
+        try:
+            driver_city_data = load_cities()
+            driver_city_names = sorted({city["name"] for city in driver_city_data.values()}, key=str.casefold)
+        except (requests.RequestException, ValueError, KeyError):
+            driver_city_names = sorted({city["name"] for city in FALLBACK_CITIES.values()}, key=str.casefold)
+        if not driver_city_names:
+            driver_city_names = ["Casablanca", "Rabat"]
+        current_city_col, target_city_col = st.columns(2)
+        with current_city_col:
+            driver_current_city = st.selectbox(t("Je suis à", "أنا فـ"), driver_city_names, key="driver_current_city")
+        with target_city_col:
+            driver_target_city = st.selectbox(
+                t("Je vais vers", "فين غادي"), driver_city_names,
+                key="driver_target_city",
+                help=t("Les courses de cette ville vers votre destination s’affichent.", "غادي يبانوا طلبات هاد المدينة لوجهتك."),
+            )
+        st.caption(t("Les nouvelles commandes s’actualisent automatiquement.", "الطلبات الجديدة كيتحدّثو بوحدهم."))
+        st.markdown("<div id='driver-rides'></div>", unsafe_allow_html=True)
+
+        @st.fragment(run_every="15s")
+        def render_driver_ride_requests(origin_city, destination_city, taxi_kind):
+            available_ride_requests = []
+            cloud_error = False
+            if supabase_storage_configured():
+                try:
+                    available_ride_requests.extend(
+                        {**item, "_storage": "cloud"} for item in load_open_ride_requests_cloud()
                     )
-                with accept_col:
-                    if st.button(t("Accepter", "قبل"), key=f"accept_ride_{request_id}", type="primary", use_container_width=True):
-                        try:
-                            if ride_request.get("_storage") == "cloud":
-                                accepted = accept_ride_request_cloud(request_id, st.session_state.get("active_user_id", "driver"))
-                            else:
-                                accepted = False
-                                store = shared_ride_request_store()
-                                with store["lock"]:
-                                    for stored_request in store["items"]:
-                                        if stored_request["id"] == request_id and stored_request.get("status") == "open":
-                                            stored_request["status"] = "accepted"
-                                            stored_request["driver_user_id"] = st.session_state.get("active_user_id", "driver")
-                                            stored_request["accepted_at"] = datetime.now().astimezone().isoformat()
-                                            accepted = True
-                                            break
-                        except requests.RequestException:
-                            accepted = False
-                        if accepted:
-                            st.session_state.accepted_ride_request_id = request_id
-                            st.session_state.driver_mark_occupied = True
-                            st.rerun()
-                        else:
-                            st.warning(t("Cette commande a déjà été prise ou la connexion a échoué.", "شي سائق آخر قبل الطلب ولا الريزو مقطوع."))
-                with ignore_col:
-                    if st.button(t("Ignorer", "تجاوز"), key=f"ignore_ride_{request_id}", use_container_width=True):
-                        ignored_ids = st.session_state.setdefault("ignored_ride_request_ids", [])
-                        if request_id not in ignored_ids:
-                            ignored_ids.append(request_id)
-                        st.rerun()
-            if not supabase_storage_configured():
-                st.caption(t("Mode démonstration : commandes partagées entre les sessions ouvertes sur ce serveur.", "نسخة تجريبية: الطلبات كيتشاركو بين الجلسات المفتوحة فهاد السيرفر."))
-
-    if available:
-        render_driver_ride_requests(driver_current_city, driver_target_city, driver_vehicle_type)
-    else:
-        st.info(t("Passez en mode Disponible pour recevoir les commandes.", "خاصك تكون متاح باش يبانولك الطلبات."))
-
-    if driver_vehicle_type == "Petit taxi":
-        st.markdown("<div id='driver-radar'></div>", unsafe_allow_html=True)
-        st.markdown(f"## 📡 {t('Radar de demande', 'فين كاين الطلب')}")
-        st.caption(t(
-            "3 repères conseillés autour de vous. Indications estimatives, sans données de trafic en direct.",
-            "3 بلايص قريبة مقترحة. غير مؤشرات، ماشي معلومات مباشرة على الزحام."
-        ))
-        signal_labels = {
-            "Heure de pointe matin": t("Pointe du matin", "الزحام ديال الصباح"),
-            "Heure de pointe soir": t("Pointe du soir", "الزحام ديال العشية"),
-            "Pluie": t("Pluie", "الشتا"), "Gare": t("Gare", "المحطة"),
-            "Événement": t("Événement", "شي تظاهرة"),
-        }
-        demand_signals = st.multiselect(
-            t("Autour de moi", "شنو كاين حدّاك؟"),
-            list(signal_labels),
-            format_func=lambda value: signal_labels[value],
-            default=["Heure de pointe matin", "Gare"],
-            key="small_taxi_demand_signals",
-        )
-        recommended_zones = [
-            (zone, details, len(set(details["signals"]).intersection(demand_signals)))
-            for zone, details in SMALL_TAXI_DEMAND_ZONES.items()
-            if SMALL_TAXI_ZONE_CITIES.get(zone) == driver_current_city
-            and set(details["signals"]).intersection(demand_signals)
-        ]
-        recommended_zones.sort(key=lambda item: item[2], reverse=True)
-        if not recommended_zones:
-            generic_points = points_for_city(driver_current_city)
-            recommended_zones = [
-                (point, {"reason": t("Repère officiel ou central de la ville.", "بلاصة معروفة ولا وسط المدينة.")}, 0)
-                for point in generic_points[:3]
+                except requests.RequestException:
+                    cloud_error = True
+            store = shared_ride_request_store()
+            with store["lock"]:
+                local_requests = [item.copy() for item in store["items"] if item.get("status") == "open"]
+            cloud_ids = {str(item["id"]) for item in available_ride_requests}
+            available_ride_requests.extend(
+                {**item, "_storage": "memory"}
+                for item in local_requests if str(item["id"]) not in cloud_ids
+            )
+            if cloud_error and not local_requests:
+                st.warning(t("Les commandes ne sont pas disponibles. Vérifiez la connexion.", "الطلبات ما بايناش دابا. تأكد من الريزو."))
+            matching_requests = [
+                request for request in available_ride_requests
+                if request.get("origin_city", "").casefold() == origin_city.casefold()
+                and request.get("destination_city", "").casefold() == destination_city.casefold()
+                and request.get("taxi_type") == taxi_kind
+                and str(request.get("id")) not in st.session_state.setdefault("ignored_ride_request_ids", [])
             ]
+            matching_requests.sort(key=lambda request: request.get("created_at", ""), reverse=True)
+            with st.container(border=True):
+                st.markdown(f"### 🛎️ {t('Commandes pour ma destination', 'طلبات لوجهتي')} · {len(matching_requests)}")
+                if not matching_requests:
+                    st.caption(t("Aucune commande ouverte près de vous ne correspond à ce trajet et à ce taxi.", "ما كاين حتى طلب مفتوح حدّاك مناسب لهاد الطريق والطاكسي."))
+                for ride_request in matching_requests:
+                    request_id = str(ride_request["id"])
+                    card_col, accept_col, ignore_col = st.columns([3, 1, 1])
+                    with card_col:
+                        st.markdown(
+                            f"<div class='card' style='padding:1rem;margin-bottom:.4rem'>"
+                            f"<div style='font-size:1.45rem;font-weight:800'>{html.escape(ride_request['origin_city'])} · {html.escape(ride_request['pickup_point'])}</div>"
+                            f"<div style='font-size:1.2rem'>🏁 {html.escape(ride_request['destination_city'])} · {html.escape(ride_request['dropoff_point'])}</div>"
+                            f"<div style='font-size:1.05rem'>👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])}</div>"
+                            f"<div class='fare' style='font-size:2rem;margin-top:.2rem'>{money(float(ride_request['fare_mad']))}</div></div>",
+                            unsafe_allow_html=True,
+                        )
+                    with accept_col:
+                        if st.button(t("Accepter", "قبل"), key=f"accept_ride_{request_id}", type="primary", use_container_width=True):
+                            try:
+                                if ride_request.get("_storage") == "cloud":
+                                    accepted = accept_ride_request_cloud(request_id, st.session_state.get("active_user_id", "driver"))
+                                else:
+                                    accepted = False
+                                    store = shared_ride_request_store()
+                                    with store["lock"]:
+                                        for stored_request in store["items"]:
+                                            if stored_request["id"] == request_id and stored_request.get("status") == "open":
+                                                stored_request["status"] = "accepted"
+                                                stored_request["driver_user_id"] = st.session_state.get("active_user_id", "driver")
+                                                stored_request["accepted_at"] = datetime.now().astimezone().isoformat()
+                                                accepted = True
+                                                break
+                            except requests.RequestException:
+                                accepted = False
+                            if accepted:
+                                st.session_state.accepted_ride_request_id = request_id
+                                st.session_state.driver_mark_occupied = True
+                                st.rerun()
+                            else:
+                                st.warning(t("Cette commande a déjà été prise ou la connexion a échoué.", "شي سائق آخر قبل الطلب ولا الريزو مقطوع."))
+                    with ignore_col:
+                        if st.button(t("Ignorer", "تجاوز"), key=f"ignore_ride_{request_id}", use_container_width=True):
+                            ignored_ids = st.session_state.setdefault("ignored_ride_request_ids", [])
+                            if request_id not in ignored_ids:
+                                ignored_ids.append(request_id)
+                            st.rerun()
+                if not supabase_storage_configured():
+                    st.caption(t("Mode démonstration : commandes partagées entre les sessions ouvertes sur ce serveur.", "نسخة تجريبية: الطلبات كيتشاركو بين الجلسات المفتوحة فهاد السيرفر."))
+
+        if available:
+            render_driver_ride_requests(driver_current_city, driver_target_city, driver_vehicle_type)
         else:
-            known_zone_names = {zone for zone, _details, _score in recommended_zones}
-            for point in points_for_city(driver_current_city):
-                if len(recommended_zones) >= 3:
-                    break
-                if point not in known_zone_names:
-                    recommended_zones.append((
-                        point,
-                        {"reason": t("Repère central à proximité.", "بلاصة معروفة قريبة." )},
-                        0,
-                    ))
-        for zone, details, score in recommended_zones[:3]:
-            zone_name, darija_reason = SMALL_TAXI_DEMAND_ZONES_DARIJA.get(zone, (zone, details["reason"]))
-            zone_reason = darija_reason if is_darija else details["reason"]
-            badge = t("Demande estimée forte", "الطلب متوقع يكون طالع") if score >= 2 else t("Repère utile", "بلاصة معروفة")
-            st.markdown(
-                f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone_name)}</b> · {html.escape(badge)}<br>"
-                f"{html.escape(zone_reason)}</div>",
-                unsafe_allow_html=True,
-            )
-        gps_destination = recommended_zones[0][0] if recommended_zones else "taxi " + driver_current_city
-        gps_url = "https://www.google.com/maps/dir/?api=1&origin=My+Location&destination=" + quote(gps_destination + ", " + driver_current_city) + "&travelmode=driving"
-        st.link_button(t("🧭 Lancer le GPS", "🧭 حلّ GPS"), gps_url, use_container_width=True)
-    else:
-        st.markdown(f"## 🚕 {t('Ligne et places', 'الخط والبلايص')}")
-        pending_seats = st.session_state.pop("driver_grand_taxi_seats_pending", None)
-        if pending_seats is not None:
-            st.session_state.grand_taxi_available_seats = pending_seats
-        grand_line_label = lambda value: GRAND_TAXI_LINES_DARIJA[value] if is_darija else value
-        line_col, departure_col = st.columns(2)
-        with line_col:
-            grand_line = st.selectbox(t("Ligne", "الخط"), GRAND_TAXI_LINES, format_func=grand_line_label, key="grand_taxi_line")
-            if grand_line == "Autre ligne fixe":
-                grand_line = st.text_input(t("Nom de la ligne", "سمية الخط"), key="grand_taxi_custom_line").strip() or t("Ligne à préciser", "خط للتحديد")
-        with departure_col:
-            grand_departure = st.time_input(
-                t("Départ", "وقت الخروج"),
-                value=datetime.now().time().replace(second=0, microsecond=0),
-                key="grand_taxi_departure_time",
-            )
-        capacity_col, seats_col, fare_col = st.columns(3)
-        with capacity_col:
-            vehicle_capacity = st.number_input(t("Places au total", "البلايص كاملين"), min_value=1, max_value=8, value=6, step=1, key="grand_taxi_capacity")
-        with seats_col:
-            if st.session_state.get("grand_taxi_available_seats", 6) > int(vehicle_capacity):
-                st.session_state.grand_taxi_available_seats = int(vehicle_capacity)
-            available_seats = st.number_input(t("Places libres", "البلايص الخاويين"), min_value=0, max_value=int(vehicle_capacity), value=min(6, int(vehicle_capacity)), step=1, key="grand_taxi_available_seats")
-        with fare_col:
-            fare_per_passenger = st.number_input(t("Prix par personne (MAD)", "الثمن لكل راكب (درهم)"), min_value=0.0, step=5.0, key="grand_taxi_fare_per_passenger")
-        open_seat_revenue = available_seats * fare_per_passenger
-        st.metric(t("Recette des places libres", "مدخول البلايص الخاويين"), money(open_seat_revenue))
-        if st.button(t("Enregistrer les places", "سجل البلايص"), key="update_grand_taxi_departure", type="primary", use_container_width=True):
-            departure_record = {
-                "line": grand_line,
-                "departure": grand_departure.strftime("%H:%M"),
-                "capacity": int(vehicle_capacity),
-                "available_seats": int(available_seats),
-                "fare_per_passenger": float(fare_per_passenger),
-            }
-            st.session_state.driver_grand_departures = [
-                record for record in st.session_state.driver_grand_departures
-                if not (record["line"] == grand_line and record["departure"] == departure_record["departure"])
-            ] + [departure_record]
-            st.success(t("Départ enregistré.", "الخروج تسجل."))
-        if st.session_state.driver_grand_departures:
-            with st.expander(t("Départs enregistrés", "الخروجات المسجلة")):
-                for record in st.session_state.driver_grand_departures[-5:]:
-                    st.markdown(
-                        f"**{html.escape(grand_line_label(record['line']))} · {record['departure']}** — "
-                        f"{record['available_seats']}/{record['capacity']} {t('places libres', 'بلاصة خاوية')} · "
-                        f"{money(record['fare_per_passenger'])} {t('par personne', 'لكل راكب')}"
-                    )
-        st.caption(t("Confirmez le départ et le prix avant de partir.", "تأكد من وقت الخروج والثمن قبل ما تمشي."))
+            st.info(t("Passez en mode Disponible pour recevoir les commandes.", "خاصك تكون متاح باش يبانولك الطلبات."))
 
-    st.markdown(f"## 🎙️ {t('Parlez, je m’occupe du reste', 'هضر وأنا نسجل')}")
-    st.caption(t(
-        "Dites une recette, une dépense, une course, une destination ou le nombre de places libres. Ex. : « gasoil 200 dirhams », « recette 100 dirhams », « destination Rabat ».",
-        "قول المدخول ولا المصروف ولا الكورسة ولا الوجهة ولا عدد البلايص الخاويين. مثال: « مازوط ميتين درهم »، « مدخول مية درهم »، « الوجهة الرباط »، « جوج بلايص خاويين »."
-    ))
-
-    def show_driver_voice_status(status):
-        if status in {"saved", "session_only"}:
-            action = st.session_state.get("driver_last_voice_action", {})
-            kind = action.get("kind")
-            amount = action.get("amount")
-            if kind in {"expense", "revenue", "trip"} and amount is not None:
-                st.success(f"{t('Enregistré', 'تسجل')}: {money(amount)}")
-            elif kind == "destination":
-                st.success(t("Destination reconnue. Vérifiez-la juste en dessous.", "تسمعات الوجهة. تأكد منها لتحت."))
-            else:
-                st.success(t("C’est enregistré.", "تسجل."))
-        elif status in {"pending", "pending_save"}:
-            st.warning(t(
-                "Réseau faible : la saisie reste sur cet écran. Touchez « Réessayer l’envoi » quand la connexion revient.",
-                "الريزو ضعيف: التسجيل باقي فهاد الشاشة. ضغط على « عاود صيفط » ملي يرجع الريزو."
+        if driver_vehicle_type == "Petit taxi":
+            st.markdown("<div id='driver-radar'></div>", unsafe_allow_html=True)
+            st.markdown(f"## 📡 {t('Radar de demande', 'فين كاين الطلب')}")
+            st.caption(t(
+                "3 repères conseillés autour de vous. Indications estimatives, sans données de trafic en direct.",
+                "3 بلايص قريبة مقترحة. غير مؤشرات، ماشي معلومات مباشرة على الزحام."
             ))
-        elif status == "amount_missing":
-            st.warning(t("J’ai reconnu la dépense ou la recette, mais pas le montant. Redites la phrase avec le prix.", "فهمت المصروف ولا المدخول، ولكن ما فهمتش الثمن. عاود الجملة وذكر المبلغ."))
-        elif status == "unclassified":
-            st.info(t("Je n’ai pas compris l’opération. Dites par exemple : « recette 100 dirhams », « gasoil 200 dirhams » ou « destination Rabat ».", "ما فهمتش العملية. قول مثلا: « مدخول مية درهم »، « مازوط ميتين درهم »، ولا « الوجهة الرباط »."))
-        elif status == "seats_updated":
-            st.success(t("Nombre de places libres mis à jour.", "تحدّث عدد البلايص الخاويين."))
-        elif status == "network_error":
-            st.warning(t("Connexion faible. Votre enregistrement reste prêt : réessayez.", "الريزو ضعيف. التسجيل باقي واجد: عاود."))
-        elif status == "not_understood":
-            st.warning(t("Je n’ai pas entendu. Rapprochez le téléphone et réessayez.", "ما سمعتش مزيان. قرب التليفون وعاود."))
-        elif status == "bad_audio":
-            st.warning(t("L’enregistrement n’est pas clair. Essayez encore.", "التسجيل ما واضحش. عاود."))
-
-    voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
-    if st.session_state.get("driver_pending_audio"):
-        st.info(t("Votre phrase est gardée. Réessayez l’écoute quand le réseau revient.", "الجملة باقية محفوظة. عاود ملي يرجع الريزو."))
-        retry_col, redo_col = st.columns(2)
-        with retry_col:
-            retry_voice_command = st.button(t("🔁 Réessayer", "🔁 عاود"), key="retry_driver_voice_command", type="primary", use_container_width=True)
-        with redo_col:
-            redo_voice_command = st.button(t("🎙️ Refaire", "🎙️ عاود التسجيل"), key="redo_driver_voice_command", use_container_width=True)
-        if redo_voice_command:
-            st.session_state.driver_pending_audio = None
-            st.session_state.driver_pending_kind = None
-            st.rerun()
-        if retry_voice_command:
-            with st.spinner(t("Écoute…", "كنسمع…")):
-                command_status = transcribe_pending_driver_command()
-            show_driver_voice_status(command_status)
-            if command_status == "seats_updated":
-                st.rerun()
-    else:
-        with st.form("driver_voice_command_form"):
-            voice_command_audio = st.audio_input(
-                t("🎙️ Appuyez et dites votre opération", "🎙️ ضغط وهضر على العملية"),
-                sample_rate=16000,
-                key=f"driver_voice_command_audio_{voice_input_generation}",
+            signal_labels = {
+                "Heure de pointe matin": t("Pointe du matin", "الزحام ديال الصباح"),
+                "Heure de pointe soir": t("Pointe du soir", "الزحام ديال العشية"),
+                "Pluie": t("Pluie", "الشتا"), "Gare": t("Gare", "المحطة"),
+                "Événement": t("Événement", "شي تظاهرة"),
+            }
+            demand_signals = st.multiselect(
+                t("Autour de moi", "شنو كاين حدّاك؟"),
+                list(signal_labels),
+                format_func=lambda value: signal_labels[value],
+                default=["Heure de pointe matin", "Gare"],
+                key="small_taxi_demand_signals",
             )
-            save_voice_command = st.form_submit_button(
-                t("Enregistrer automatiquement", "سجل أوتوماتيكيا"),
-                type="primary",
-                use_container_width=True,
-            )
-        if save_voice_command:
-            if voice_command_audio is None:
-                st.warning(t("Appuyez sur le micro et dites une phrase.", "ضغط على الميكرو وهضر."))
+            recommended_zones = [
+                (zone, details, len(set(details["signals"]).intersection(demand_signals)))
+                for zone, details in SMALL_TAXI_DEMAND_ZONES.items()
+                if SMALL_TAXI_ZONE_CITIES.get(zone) == driver_current_city
+                and set(details["signals"]).intersection(demand_signals)
+            ]
+            recommended_zones.sort(key=lambda item: item[2], reverse=True)
+            if not recommended_zones:
+                generic_points = points_for_city(driver_current_city)
+                recommended_zones = [
+                    (point, {"reason": t("Repère officiel ou central de la ville.", "بلاصة معروفة ولا وسط المدينة.")}, 0)
+                    for point in generic_points[:3]
+                ]
             else:
-                st.session_state.driver_pending_audio = voice_command_audio.getvalue()
-                st.session_state.driver_pending_kind = "AUTO"
-                st.session_state.driver_voice_input_generation = voice_input_generation + 1
-                with st.spinner(t("Je reconnais votre phrase…", "كنفهم الجملة ديالك…")):
+                known_zone_names = {zone for zone, _details, _score in recommended_zones}
+                for point in points_for_city(driver_current_city):
+                    if len(recommended_zones) >= 3:
+                        break
+                    if point not in known_zone_names:
+                        recommended_zones.append((
+                            point,
+                            {"reason": t("Repère central à proximité.", "بلاصة معروفة قريبة." )},
+                            0,
+                        ))
+            for zone, details, score in recommended_zones[:3]:
+                zone_name, darija_reason = SMALL_TAXI_DEMAND_ZONES_DARIJA.get(zone, (zone, details["reason"]))
+                zone_reason = darija_reason if is_darija else details["reason"]
+                badge = t("Demande estimée forte", "الطلب متوقع يكون طالع") if score >= 2 else t("Repère utile", "بلاصة معروفة")
+                st.markdown(
+                    f"<div class='card' style='margin:.4rem 0'><b>📍 {html.escape(zone_name)}</b> · {html.escape(badge)}<br>"
+                    f"{html.escape(zone_reason)}</div>",
+                    unsafe_allow_html=True,
+                )
+            gps_destination = recommended_zones[0][0] if recommended_zones else "taxi " + driver_current_city
+            gps_url = "https://www.google.com/maps/dir/?api=1&origin=My+Location&destination=" + quote(gps_destination + ", " + driver_current_city) + "&travelmode=driving"
+            st.link_button(t("🧭 Lancer le GPS", "🧭 حلّ GPS"), gps_url, use_container_width=True)
+        else:
+            st.markdown(f"## 🚕 {t('Ligne et places', 'الخط والبلايص')}")
+            pending_seats = st.session_state.pop("driver_grand_taxi_seats_pending", None)
+            if pending_seats is not None:
+                st.session_state.grand_taxi_available_seats = pending_seats
+            grand_line_label = lambda value: GRAND_TAXI_LINES_DARIJA[value] if is_darija else value
+            line_col, departure_col = st.columns(2)
+            with line_col:
+                grand_line = st.selectbox(t("Ligne", "الخط"), GRAND_TAXI_LINES, format_func=grand_line_label, key="grand_taxi_line")
+                if grand_line == "Autre ligne fixe":
+                    grand_line = st.text_input(t("Nom de la ligne", "سمية الخط"), key="grand_taxi_custom_line").strip() or t("Ligne à préciser", "خط للتحديد")
+            with departure_col:
+                grand_departure = st.time_input(
+                    t("Départ", "وقت الخروج"),
+                    value=datetime.now().time().replace(second=0, microsecond=0),
+                    key="grand_taxi_departure_time",
+                )
+            capacity_col, seats_col, fare_col = st.columns(3)
+            with capacity_col:
+                vehicle_capacity = st.number_input(t("Places au total", "البلايص كاملين"), min_value=1, max_value=8, value=6, step=1, key="grand_taxi_capacity")
+            with seats_col:
+                if st.session_state.get("grand_taxi_available_seats", 6) > int(vehicle_capacity):
+                    st.session_state.grand_taxi_available_seats = int(vehicle_capacity)
+                available_seats = st.number_input(t("Places libres", "البلايص الخاويين"), min_value=0, max_value=int(vehicle_capacity), value=min(6, int(vehicle_capacity)), step=1, key="grand_taxi_available_seats")
+            with fare_col:
+                fare_per_passenger = st.number_input(t("Prix par personne (MAD)", "الثمن لكل راكب (درهم)"), min_value=0.0, step=5.0, key="grand_taxi_fare_per_passenger")
+            open_seat_revenue = available_seats * fare_per_passenger
+            st.metric(t("Recette des places libres", "مدخول البلايص الخاويين"), money(open_seat_revenue))
+            if st.button(t("Enregistrer les places", "سجل البلايص"), key="update_grand_taxi_departure", type="primary", use_container_width=True):
+                departure_record = {
+                    "line": grand_line,
+                    "departure": grand_departure.strftime("%H:%M"),
+                    "capacity": int(vehicle_capacity),
+                    "available_seats": int(available_seats),
+                    "fare_per_passenger": float(fare_per_passenger),
+                }
+                st.session_state.driver_grand_departures = [
+                    record for record in st.session_state.driver_grand_departures
+                    if not (record["line"] == grand_line and record["departure"] == departure_record["departure"])
+                ] + [departure_record]
+                st.success(t("Départ enregistré.", "الخروج تسجل."))
+            if st.session_state.driver_grand_departures:
+                with st.expander(t("Départs enregistrés", "الخروجات المسجلة")):
+                    for record in st.session_state.driver_grand_departures[-5:]:
+                        st.markdown(
+                            f"**{html.escape(grand_line_label(record['line']))} · {record['departure']}** — "
+                            f"{record['available_seats']}/{record['capacity']} {t('places libres', 'بلاصة خاوية')} · "
+                            f"{money(record['fare_per_passenger'])} {t('par personne', 'لكل راكب')}"
+                        )
+            st.caption(t("Confirmez le départ et le prix avant de partir.", "تأكد من وقت الخروج والثمن قبل ما تمشي."))
+
+        st.markdown(f"## 🎙️ {t('Parlez, je m’occupe du reste', 'هضر وأنا نسجل')}")
+        st.caption(t(
+            "Dites une recette, une dépense, une course, une destination ou le nombre de places libres. Ex. : « gasoil 200 dirhams », « recette 100 dirhams », « destination Rabat ».",
+            "قول المدخول ولا المصروف ولا الكورسة ولا الوجهة ولا عدد البلايص الخاويين. مثال: « مازوط ميتين درهم »، « مدخول مية درهم »، « الوجهة الرباط »، « جوج بلايص خاويين »."
+        ))
+
+        def show_driver_voice_status(status):
+            if status in {"saved", "session_only"}:
+                action = st.session_state.get("driver_last_voice_action", {})
+                kind = action.get("kind")
+                amount = action.get("amount")
+                if kind in {"expense", "revenue", "trip"} and amount is not None:
+                    st.success(f"{t('Enregistré', 'تسجل')}: {money(amount)}")
+                elif kind == "destination":
+                    st.success(t("Destination reconnue. Vérifiez-la juste en dessous.", "تسمعات الوجهة. تأكد منها لتحت."))
+                else:
+                    st.success(t("C’est enregistré.", "تسجل."))
+            elif status in {"pending", "pending_save"}:
+                st.warning(t(
+                    "Réseau faible : la saisie reste sur cet écran. Touchez « Réessayer l’envoi » quand la connexion revient.",
+                    "الريزو ضعيف: التسجيل باقي فهاد الشاشة. ضغط على « عاود صيفط » ملي يرجع الريزو."
+                ))
+            elif status == "amount_missing":
+                st.warning(t("J’ai reconnu la dépense ou la recette, mais pas le montant. Redites la phrase avec le prix.", "فهمت المصروف ولا المدخول، ولكن ما فهمتش الثمن. عاود الجملة وذكر المبلغ."))
+            elif status == "unclassified":
+                st.info(t("Je n’ai pas compris l’opération. Dites par exemple : « recette 100 dirhams », « gasoil 200 dirhams » ou « destination Rabat ».", "ما فهمتش العملية. قول مثلا: « مدخول مية درهم »، « مازوط ميتين درهم »، ولا « الوجهة الرباط »."))
+            elif status == "seats_updated":
+                st.success(t("Nombre de places libres mis à jour.", "تحدّث عدد البلايص الخاويين."))
+            elif status == "network_error":
+                st.warning(t("Connexion faible. Votre enregistrement reste prêt : réessayez.", "الريزو ضعيف. التسجيل باقي واجد: عاود."))
+            elif status == "not_understood":
+                st.warning(t("Je n’ai pas entendu. Rapprochez le téléphone et réessayez.", "ما سمعتش مزيان. قرب التليفون وعاود."))
+            elif status == "bad_audio":
+                st.warning(t("L’enregistrement n’est pas clair. Essayez encore.", "التسجيل ما واضحش. عاود."))
+
+        voice_input_generation = st.session_state.get("driver_voice_input_generation", 0)
+        if st.session_state.get("driver_pending_audio"):
+            st.info(t("Votre phrase est gardée. Réessayez l’écoute quand le réseau revient.", "الجملة باقية محفوظة. عاود ملي يرجع الريزو."))
+            retry_col, redo_col = st.columns(2)
+            with retry_col:
+                retry_voice_command = st.button(t("🔁 Réessayer", "🔁 عاود"), key="retry_driver_voice_command", type="primary", use_container_width=True)
+            with redo_col:
+                redo_voice_command = st.button(t("🎙️ Refaire", "🎙️ عاود التسجيل"), key="redo_driver_voice_command", use_container_width=True)
+            if redo_voice_command:
+                st.session_state.driver_pending_audio = None
+                st.session_state.driver_pending_kind = None
+                st.rerun()
+            if retry_voice_command:
+                with st.spinner(t("Écoute…", "كنسمع…")):
                     command_status = transcribe_pending_driver_command()
                 show_driver_voice_status(command_status)
                 if command_status == "seats_updated":
                     st.rerun()
-
-    last_voice_action = st.session_state.get("driver_last_voice_action", {})
-    if last_voice_action:
-        last_kind = last_voice_action.get("kind")
-        last_text = last_voice_action.get("text", "")
-        if last_kind == "destination" and st.session_state.get("driver_destination"):
-            st.markdown(
-                f"<div class='card' style='font-size:1.1rem'>📍 {t('Destination', 'الوجهة')}: {html.escape(st.session_state.driver_destination)}</div>",
-                unsafe_allow_html=True,
-            )
-            if st.button(t("Confirmer la destination", "أكد الوجهة"), key="confirm_driver_destination", type="primary", use_container_width=True):
-                st.session_state.driver_destination_confirmed = True
-            if st.session_state.get("driver_destination_confirmed"):
-                st.success(t("Destination confirmée.", "الوجهة تأكدات."))
-        elif last_kind == "trip" and st.session_state.get("driver_course_draft"):
-            st.markdown(
-                f"<div class='card' style='font-size:1.1rem'>🚕 {t('Course reconnue', 'الكورسة اللي تسمعات')}: {html.escape(last_text)}</div>",
-                unsafe_allow_html=True,
-            )
-            if st.button(t("Confirmer la course", "أكد الكورسة"), key="start_dictated_driver_course", type="primary", use_container_width=True):
-                st.session_state.driver_course_confirmed = True
-            if st.session_state.get("driver_course_confirmed"):
-                st.success(t("Course confirmée et ajoutée au compteur.", "الكورسة تأكدات وتزادت فالعداد."))
-        elif last_kind == "seats":
-            st.success(t(
-                f"{last_voice_action.get('amount', 0)} place(s) libre(s) enregistrée(s).",
-                f"تسجلو {last_voice_action.get('amount', 0)} بلاصة خاوية."
-            ))
-
-    st.markdown("<div id='driver-gains'></div>", unsafe_allow_html=True)
-    st.markdown(f"## 💰 {t('Mes gains', 'فلوسي')}")
-    today_iso = date.today().isoformat()
-    today_finance = [record for record in st.session_state.driver_finance_records if record.get("day") == today_iso]
-    sample_finance = [record for record in today_finance if record.get("sample")]
-    if sample_finance:
-        if st.button(t("Retirer l’exemple", "حيد المثال"), key="remove_driver_finance_example"):
-            st.session_state.driver_finance_records = [record for record in st.session_state.driver_finance_records if not record.get("sample")]
-            st.rerun()
-        st.caption(t("Exemple affiché", "مثال توضيحي"))
-    elif not today_finance:
-        if st.button(t("Charger un exemple de journée", "ورّيني نهار كمثال"), key="load_driver_finance_example", use_container_width=True):
-            sample_rows = [
-                ("revenue", "cash", 420.0), ("revenue", "digital", 80.0),
-                ("expense", "fuel_diesel", 120.0), ("expense", "wash", 20.0),
-                ("revenue", "trip", 0.0), ("revenue", "trip", 0.0),
-            ]
-            for sample_index, (record_type, category, amount) in enumerate(sample_rows):
-                st.session_state.driver_finance_records.append({
-                    "id": "sample-" + record_type + "-" + category + "-" + str(sample_index), "user_id": finance_user_id,
-                    "record_type": record_type, "category": category, "amount": amount,
-                    "day": today_iso, "note": "course: Exemple" if category == "trip" else "", "created_at": datetime.now().astimezone().isoformat(),
-                    "saved": True, "sample": True,
-                })
-            st.rerun()
-
-    gross_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue")
-    expenses_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "expense")
-    cash_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue" and record["category"] == "cash")
-    trips_today = sum(
-        1 for record in today_finance
-        if record["record_type"] == "revenue" and (record["category"] == "trip" or record.get("note", "").startswith("course:"))
-    )
-    net_today = gross_today - expenses_today
-    finance_cols = st.columns(4)
-    finance_cols[0].metric(t("Recettes", "المداخيل"), money(gross_today), f"{t('Cash', 'كاش')} : {money(cash_today)}")
-    finance_cols[1].metric(t("Frais", "المصاريف"), money(expenses_today))
-    finance_cols[2].metric(t("Net en poche", "الصافي"), money(net_today))
-    finance_cols[3].metric(t("Courses", "الكورسات"), str(trips_today))
-
-    finance_generation = st.session_state.get("driver_finance_input_generation", 0)
-    with st.expander(t("Saisie manuelle de secours", "الإدخال باليد إلا تعذر الصوت")):
-        st.caption(t("Normalement, dictez simplement votre opération dans le micro.", "فالغالب غير هضر فالميكرو باش تسجل العملية."))
-        with st.form(f"driver_quick_finance_form_{finance_generation}"):
-            quick_amount = st.number_input(
-                t("Montant en dirhams", "المبلغ بالدرهم"), min_value=0.0, step=10.0,
-                key=f"driver_quick_amount_{finance_generation}",
-            )
-            quick_cols = st.columns(2)
-            with quick_cols[0]:
-                add_cash = st.form_submit_button(t("＋ Recette cash", "＋ مدخول كاش"), use_container_width=True)
-                add_gasoil = st.form_submit_button(t("＋ Gasoil", "＋ مازوط"), use_container_width=True)
-                add_wash = st.form_submit_button(t("＋ Lavage", "＋ غسل الطاكسي"), use_container_width=True)
-                add_other = st.form_submit_button(t("＋ Autre frais", "＋ مصروف آخر"), use_container_width=True)
-            with quick_cols[1]:
-                add_digital = st.form_submit_button(t("＋ Recette carte/mobile", "＋ مدخول بالكارت/التليفون"), use_container_width=True)
-                add_petrol = st.form_submit_button(t("＋ Essence", "＋ ليسانس"), use_container_width=True)
-                add_repair = st.form_submit_button(t("＋ Réparation", "＋ تصليح"), use_container_width=True)
-
-    quick_action = None
-    if add_cash:
-        quick_action = ("revenue", "cash")
-    elif add_digital:
-        quick_action = ("revenue", "digital")
-    elif add_gasoil:
-        quick_action = ("expense", "fuel_diesel")
-    elif add_petrol:
-        quick_action = ("expense", "fuel_petrol")
-    elif add_wash:
-        quick_action = ("expense", "wash")
-    elif add_repair:
-        quick_action = ("expense", "repair")
-    elif add_other:
-        quick_action = ("expense", "other")
-    if quick_action:
-        if quick_amount <= 0:
-            st.warning(t("Saisissez un montant supérieur à zéro.", "دخل مبلغ صحيح.") )
         else:
-            record_type, category = quick_action
-            record_status = record_driver_finance(record_type, category, quick_amount, today_iso)
-            st.session_state.driver_finance_notice = (t("Enregistré", "تسجل"), record_status)
-            st.session_state.driver_finance_input_generation = finance_generation + 1
-            st.rerun()
-
-    finance_notice = st.session_state.pop("driver_finance_notice", None)
-    if finance_notice:
-        notice_text, notice_status = finance_notice
-        if notice_status == "saved":
-            st.success(notice_text)
-        elif notice_status == "pending":
-            st.warning(f"{notice_text}. {t('Réseau faible : réessayez plus tard.', 'الريزو ضعيف: عاود من بعد.')}")
-        else:
-            st.success(notice_text)
-
-    if st.session_state.get("driver_finance_unavailable"):
-        st.warning(t("Les opérations précédentes ne sont pas disponibles pour le moment.", "العمليات اللي دازو ما باينينش دابا."))
-        if st.button(t("Réessayer", "عاود"), key="retry_driver_finance"):
-            st.session_state.driver_finance_attempted = False
-            st.rerun()
-    unsaved_finance = [record for record in st.session_state.driver_finance_records if not record.get("saved")]
-    if unsaved_finance and supabase_storage_configured() and is_real_user:
-        if st.button(t("Réessayer l’envoi", "عاود صيفط"), key="sync_driver_finance"):
-            try:
-                for record in unsaved_finance:
-                    save_driver_finance_cloud(record)
-                    record["saved"] = True
-            except requests.RequestException:
-                st.warning(t("Réseau indisponible : réessayez plus tard.", "الريزو مقطوع: عاود من بعد."))
-            else:
-                st.success(t("Les montants sont enregistrés.", "المبالغ تسجلو."))
-    if today_finance:
-        with st.expander(t("📋 Dernières opérations", "📋 آخر العمليات")):
-            for record in reversed(today_finance[-8:]):
-                if record["record_type"] == "revenue" and record["category"] == "trip":
-                    label = t("Course", "كورسة")
-                elif record["record_type"] == "revenue":
-                    method = t("cash", "كاش") if record["category"] == "cash" else t("carte/mobile", "كارت/التليفون")
-                    label = t("Recette", "مدخول") + (" · " + method)
+            with st.form("driver_voice_command_form"):
+                voice_command_audio = st.audio_input(
+                    t("🎙️ Appuyez et dites votre opération", "🎙️ ضغط وهضر على العملية"),
+                    sample_rate=16000,
+                    key=f"driver_voice_command_audio_{voice_input_generation}",
+                )
+                save_voice_command = st.form_submit_button(
+                    t("Enregistrer automatiquement", "سجل أوتوماتيكيا"),
+                    type="primary",
+                    use_container_width=True,
+                )
+            if save_voice_command:
+                if voice_command_audio is None:
+                    st.warning(t("Appuyez sur le micro et dites une phrase.", "ضغط على الميكرو وهضر."))
                 else:
-                    expense_fr = {
-                        "fuel_diesel": "Gasoil", "fuel_petrol": "Essence", "wash": "Lavage",
-                        "repair": "Réparation", "other": "Autre frais",
-                    }
-                    expense_darija = {
-                        "fuel_diesel": "مازوط", "fuel_petrol": "ليسانس", "wash": "غسل الطاكسي",
-                        "repair": "تصليح", "other": "مصروف آخر",
-                    }
-                    label = t(expense_fr.get(record["category"], "Dépense"), expense_darija.get(record["category"], "مصروف"))
-                pending = " · " + t("Pas encore envoyé", "مازال ما تصيفطش") if not record.get("saved") and is_real_user and supabase_storage_configured() else ""
-                st.write(f"{label} — {money(record['amount'])}{pending}")
+                    st.session_state.driver_pending_audio = voice_command_audio.getvalue()
+                    st.session_state.driver_pending_kind = "AUTO"
+                    st.session_state.driver_voice_input_generation = voice_input_generation + 1
+                    with st.spinner(t("Je reconnais votre phrase…", "كنفهم الجملة ديالك…")):
+                        command_status = transcribe_pending_driver_command()
+                    show_driver_voice_status(command_status)
+                    if command_status == "seats_updated":
+                        st.rerun()
 
-    st.markdown("<div id='driver-bonus'></div>", unsafe_allow_html=True)
-    st.markdown(f"## 🎁 {t('Bonus & carburant', 'البونيس والمازوط')}")
-    week_start = (date.today() - timedelta(days=date.today().weekday())).isoformat()
-    fuel_categories = {"fuel_diesel", "fuel_petrol"}
-    fuel_today = sum(
-        float(record["amount"]) for record in today_finance
-        if record["record_type"] == "expense" and record["category"] in fuel_categories
-    )
-    fuel_week = sum(
-        float(record["amount"]) for record in st.session_state.driver_finance_records
-        if record.get("day", "") >= week_start and record.get("day", "") <= today_iso
-        and record.get("record_type") == "expense" and record.get("category") in fuel_categories
-    )
-    fuel_col, week_fuel_col = st.columns(2)
-    fuel_col.metric(t("Carburant aujourd’hui", "المازوط اليوم"), money(fuel_today))
-    week_fuel_col.metric(t("Carburant cette semaine", "المازوط هاد السيمانة"), money(fuel_week))
-    st.caption(t(
-        "Les primes ne sont pas encore reliées à un programme. Les dépenses de carburant sont enregistrées par la voix (« gasoil 200 dirhams ») ou dans la saisie de secours.",
-        "البونيس ما مربوطش ببرنامج دابا. سجل المازوط بالصوت (« مازوط ميتين درهم ») ولا من التسجيل اليدوي."
-    ))
-
-    with st.container(border=True):
-        st.markdown(f"### 🆘 {t('Aide et signalement', 'المساعدة والتبليغ')}")
-        with st.form("driver_ride_report_form"):
-            report_type = st.selectbox(
-                t("Que s’est-il passé ?", "شنو وقع؟"),
-                [t("Problème avec un client", "مشكل مع الراكب"), t("Problème de tarif", "مشكل فالثمن"), t("Sécurité", "السلامة"), t("Autre", "شي حاجة أخرى")],
-                key="driver_report_type",
-            )
-            report_detail = st.text_input(t("Détail facultatif", "تفاصيل (اختياري)"), max_chars=240, key="driver_report_detail")
-            send_driver_report = st.form_submit_button(t("Envoyer", "صيفط"), type="primary", use_container_width=True)
-        if send_driver_report:
-            st.session_state.ride_reports.append({
-                "ride_id": "chauffeur-" + uuid.uuid4().hex[:8], "by": "driver", "kind": report_type,
-                "note": report_detail.strip(), "created_at": datetime.now().astimezone().isoformat(),
-            })
-            st.success(t("Votre signalement est enregistré.", "البلاغ ديالك تسجل."))
-
-    unsaved_entries = [entry for entry in st.session_state.driver_voice_entries if not entry.get("saved")]
-    if unsaved_entries and supabase_storage_configured() and is_real_user:
-        if st.button(t("Réessayer l’envoi", "عاود صيفط"), key="sync_driver_entries", type="primary", use_container_width=True):
-            try:
-                for entry in unsaved_entries:
-                    save_driver_entry_cloud(entry)
-                    entry["saved"] = True
-            except (requests.RequestException, RuntimeError):
-                st.warning(t("Réseau indisponible. Réessayez plus tard.", "الريزو مقطوع. عاود من بعد."))
-            else:
-                st.success(t("Les saisies sont enregistrées.", "التسجيلات تسجلو."))
-    if st.session_state.driver_voice_entries:
-        voice_kind_label = lambda kind: (
-            t("Destination", "الوجهة") if kind.startswith("📍")
-            else t("Course", "كورسة") if kind.startswith("🚕")
-            else t("Dépense", "مصروف") if kind.startswith("💸")
-            else kind
-        )
-        with st.expander(f"📋 {t('Historique vocal', 'التسجيلات')} · {len(st.session_state.driver_voice_entries)}"):
-            for voice_entry in reversed(st.session_state.driver_voice_entries[-5:]):
-                save_state = t("Enregistrée", "تسجلات") if voice_entry.get("saved") else t("À synchroniser", "خاصها تترفع")
+        last_voice_action = st.session_state.get("driver_last_voice_action", {})
+        if last_voice_action:
+            last_kind = last_voice_action.get("kind")
+            last_text = last_voice_action.get("text", "")
+            if last_kind == "destination" and st.session_state.get("driver_destination"):
                 st.markdown(
-                    f"<div class='card' style='font-size:1rem;margin-bottom:.5rem'>"
-                    f"{html.escape(voice_kind_label(voice_entry['kind']))} · {voice_entry['time']} · {save_state}<br>"
-                    f"{html.escape(voice_entry['text'])}</div>",
+                    f"<div class='card' style='font-size:1.1rem'>📍 {t('Destination', 'الوجهة')}: {html.escape(st.session_state.driver_destination)}</div>",
                     unsafe_allow_html=True,
                 )
+                if st.button(t("Confirmer la destination", "أكد الوجهة"), key="confirm_driver_destination", type="primary", use_container_width=True):
+                    st.session_state.driver_destination_confirmed = True
+                if st.session_state.get("driver_destination_confirmed"):
+                    st.success(t("Destination confirmée.", "الوجهة تأكدات."))
+            elif last_kind == "trip" and st.session_state.get("driver_course_draft"):
+                st.markdown(
+                    f"<div class='card' style='font-size:1.1rem'>🚕 {t('Course reconnue', 'الكورسة اللي تسمعات')}: {html.escape(last_text)}</div>",
+                    unsafe_allow_html=True,
+                )
+                if st.button(t("Confirmer la course", "أكد الكورسة"), key="start_dictated_driver_course", type="primary", use_container_width=True):
+                    st.session_state.driver_course_confirmed = True
+                if st.session_state.get("driver_course_confirmed"):
+                    st.success(t("Course confirmée et ajoutée au compteur.", "الكورسة تأكدات وتزادت فالعداد."))
+            elif last_kind == "seats":
+                st.success(t(
+                    f"{last_voice_action.get('amount', 0)} place(s) libre(s) enregistrée(s).",
+                    f"تسجلو {last_voice_action.get('amount', 0)} بلاصة خاوية."
+                ))
 
-    st.markdown("<div id='driver-translator'></div>", unsafe_allow_html=True)
-    st.write("")
-    st.markdown(f"## 🌍 {t('Traduire pour le passager', 'ترجم للراكب')}")
-    with st.form("driver_interpreter_form"):
-        traveller_language = st.selectbox(
-            t("Langue du passager", "لغة الراكب"), list(TRAVELLER_LANGUAGES.keys()),
-            format_func=lambda value: TRAVELLER_LANGUAGES_DARIJA[value] if is_darija else value,
-            key="traveller_language",
+    with driver_gains_tab:
+        st.markdown("<div id='driver-gains'></div>", unsafe_allow_html=True)
+        st.markdown(f"## 💰 {t('Mes gains', 'فلوسي')}")
+        today_iso = date.today().isoformat()
+        today_finance = [record for record in st.session_state.driver_finance_records if record.get("day") == today_iso]
+        sample_finance = [record for record in today_finance if record.get("sample")]
+        if sample_finance:
+            if st.button(t("Retirer l’exemple", "حيد المثال"), key="remove_driver_finance_example"):
+                st.session_state.driver_finance_records = [record for record in st.session_state.driver_finance_records if not record.get("sample")]
+                st.rerun()
+            st.caption(t("Exemple affiché", "مثال توضيحي"))
+        elif not today_finance:
+            if st.button(t("Charger un exemple de journée", "ورّيني نهار كمثال"), key="load_driver_finance_example", use_container_width=True):
+                sample_rows = [
+                    ("revenue", "cash", 420.0), ("revenue", "digital", 80.0),
+                    ("expense", "fuel_diesel", 120.0), ("expense", "wash", 20.0),
+                    ("revenue", "trip", 0.0), ("revenue", "trip", 0.0),
+                ]
+                for sample_index, (record_type, category, amount) in enumerate(sample_rows):
+                    st.session_state.driver_finance_records.append({
+                        "id": "sample-" + record_type + "-" + category + "-" + str(sample_index), "user_id": finance_user_id,
+                        "record_type": record_type, "category": category, "amount": amount,
+                        "day": today_iso, "note": "course: Exemple" if category == "trip" else "", "created_at": datetime.now().astimezone().isoformat(),
+                        "saved": True, "sample": True,
+                    })
+                st.rerun()
+
+        gross_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue")
+        expenses_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "expense")
+        cash_today = sum(float(record["amount"]) for record in today_finance if record["record_type"] == "revenue" and record["category"] == "cash")
+        trips_today = sum(
+            1 for record in today_finance
+            if record["record_type"] == "revenue" and (record["category"] == "trip" or record.get("note", "").startswith("course:"))
         )
-        audio_clip = st.audio_input(t("🎙️ Appuyez et dites une phrase en darija", "🎙️ ضغط وهضر بالدارجة"), sample_rate=16000, key="driver_darija_audio")
-        translate_now = st.form_submit_button(t("Traduire", "ترجم"), type="primary", use_container_width=True)
+        net_today = gross_today - expenses_today
+        finance_cols = st.columns(4)
+        finance_cols[0].metric(t("Recettes", "المداخيل"), money(gross_today), f"{t('Cash', 'كاش')} : {money(cash_today)}")
+        finance_cols[1].metric(t("Frais", "المصاريف"), money(expenses_today))
+        finance_cols[2].metric(t("Net en poche", "الصافي"), money(net_today))
+        finance_cols[3].metric(t("Courses", "الكورسات"), str(trips_today))
 
-    if translate_now:
-        st.session_state.pop("driver_interpreter_result", None)
-        if audio_clip is None:
-            st.warning(t("Enregistrez d’abord une phrase.", "سجل شي جملة اللول."))
-        else:
-            with st.spinner(t("Écoute et traduction…", "كنسمع ونترجم…")):
+        finance_generation = st.session_state.get("driver_finance_input_generation", 0)
+        with st.expander(t("Saisie manuelle de secours", "الإدخال باليد إلا تعذر الصوت")):
+            st.caption(t("Normalement, dictez simplement votre opération dans le micro.", "فالغالب غير هضر فالميكرو باش تسجل العملية."))
+            with st.form(f"driver_quick_finance_form_{finance_generation}"):
+                quick_amount = st.number_input(
+                    t("Montant en dirhams", "المبلغ بالدرهم"), min_value=0.0, step=10.0,
+                    key=f"driver_quick_amount_{finance_generation}",
+                )
+                quick_cols = st.columns(2)
+                with quick_cols[0]:
+                    add_cash = st.form_submit_button(t("＋ Recette cash", "＋ مدخول كاش"), use_container_width=True)
+                    add_gasoil = st.form_submit_button(t("＋ Gasoil", "＋ مازوط"), use_container_width=True)
+                    add_wash = st.form_submit_button(t("＋ Lavage", "＋ غسل الطاكسي"), use_container_width=True)
+                    add_other = st.form_submit_button(t("＋ Autre frais", "＋ مصروف آخر"), use_container_width=True)
+                with quick_cols[1]:
+                    add_digital = st.form_submit_button(t("＋ Recette carte/mobile", "＋ مدخول بالكارت/التليفون"), use_container_width=True)
+                    add_petrol = st.form_submit_button(t("＋ Essence", "＋ ليسانس"), use_container_width=True)
+                    add_repair = st.form_submit_button(t("＋ Réparation", "＋ تصليح"), use_container_width=True)
+
+        quick_action = None
+        if add_cash:
+            quick_action = ("revenue", "cash")
+        elif add_digital:
+            quick_action = ("revenue", "digital")
+        elif add_gasoil:
+            quick_action = ("expense", "fuel_diesel")
+        elif add_petrol:
+            quick_action = ("expense", "fuel_petrol")
+        elif add_wash:
+            quick_action = ("expense", "wash")
+        elif add_repair:
+            quick_action = ("expense", "repair")
+        elif add_other:
+            quick_action = ("expense", "other")
+        if quick_action:
+            if quick_amount <= 0:
+                st.warning(t("Saisissez un montant supérieur à zéro.", "دخل مبلغ صحيح.") )
+            else:
+                record_type, category = quick_action
+                record_status = record_driver_finance(record_type, category, quick_amount, today_iso)
+                st.session_state.driver_finance_notice = (t("Enregistré", "تسجل"), record_status)
+                st.session_state.driver_finance_input_generation = finance_generation + 1
+                st.rerun()
+
+        finance_notice = st.session_state.pop("driver_finance_notice", None)
+        if finance_notice:
+            notice_text, notice_status = finance_notice
+            if notice_status == "saved":
+                st.success(notice_text)
+            elif notice_status == "pending":
+                st.warning(f"{notice_text}. {t('Réseau faible : réessayez plus tard.', 'الريزو ضعيف: عاود من بعد.')}")
+            else:
+                st.success(notice_text)
+
+        if st.session_state.get("driver_finance_unavailable"):
+            st.warning(t("Les opérations précédentes ne sont pas disponibles pour le moment.", "العمليات اللي دازو ما باينينش دابا."))
+            if st.button(t("Réessayer", "عاود"), key="retry_driver_finance"):
+                st.session_state.driver_finance_attempted = False
+                st.rerun()
+        unsaved_finance = [record for record in st.session_state.driver_finance_records if not record.get("saved")]
+        if unsaved_finance and supabase_storage_configured() and is_real_user:
+            if st.button(t("Réessayer l’envoi", "عاود صيفط"), key="sync_driver_finance"):
                 try:
-                    spoken_darija = transcribe_darija_audio(audio_clip)
-                    target_code, target_voice = TRAVELLER_LANGUAGES[traveller_language]
-                    st.session_state.driver_interpreter_result = {
-                        "source": spoken_darija,
-                        "translation": "",
-                        "language": traveller_language,
-                        "voice": target_voice,
-                        "target_code": target_code,
-                    }
-                except sr.UnknownValueError:
-                    st.error(t("Je n’ai pas compris. Parlez près du téléphone et réessayez.", "ما فهمتش. قرب للتليفون وعاود."))
-                except sr.RequestError:
-                    st.error(t("Réseau indisponible. Réessayez dans un instant.", "الريزو مقطوع. عاود من بعد."))
+                    for record in unsaved_finance:
+                        save_driver_finance_cloud(record)
+                        record["saved"] = True
+                except requests.RequestException:
+                    st.warning(t("Réseau indisponible : réessayez plus tard.", "الريزو مقطوع: عاود من بعد."))
                 else:
+                    st.success(t("Les montants sont enregistrés.", "المبالغ تسجلو."))
+        if today_finance:
+            with st.expander(t("📋 Dernières opérations", "📋 آخر العمليات")):
+                for record in reversed(today_finance[-8:]):
+                    if record["record_type"] == "revenue" and record["category"] == "trip":
+                        label = t("Course", "كورسة")
+                    elif record["record_type"] == "revenue":
+                        method = t("cash", "كاش") if record["category"] == "cash" else t("carte/mobile", "كارت/التليفون")
+                        label = t("Recette", "مدخول") + (" · " + method)
+                    else:
+                        expense_fr = {
+                            "fuel_diesel": "Gasoil", "fuel_petrol": "Essence", "wash": "Lavage",
+                            "repair": "Réparation", "other": "Autre frais",
+                        }
+                        expense_darija = {
+                            "fuel_diesel": "مازوط", "fuel_petrol": "ليسانس", "wash": "غسل الطاكسي",
+                            "repair": "تصليح", "other": "مصروف آخر",
+                        }
+                        label = t(expense_fr.get(record["category"], "Dépense"), expense_darija.get(record["category"], "مصروف"))
+                    pending = " · " + t("Pas encore envoyé", "مازال ما تصيفطش") if not record.get("saved") and is_real_user and supabase_storage_configured() else ""
+                    st.write(f"{label} — {money(record['amount'])}{pending}")
+
+    with driver_bonus_tab:
+        st.markdown("<div id='driver-bonus'></div>", unsafe_allow_html=True)
+        st.markdown(f"## 🎁 {t('Bonus & carburant', 'البونيس والمازوط')}")
+        week_start = (date.today() - timedelta(days=date.today().weekday())).isoformat()
+        fuel_categories = {"fuel_diesel", "fuel_petrol"}
+        fuel_today = sum(
+            float(record["amount"]) for record in today_finance
+            if record["record_type"] == "expense" and record["category"] in fuel_categories
+        )
+        fuel_week = sum(
+            float(record["amount"]) for record in st.session_state.driver_finance_records
+            if record.get("day", "") >= week_start and record.get("day", "") <= today_iso
+            and record.get("record_type") == "expense" and record.get("category") in fuel_categories
+        )
+        fuel_col, week_fuel_col = st.columns(2)
+        fuel_col.metric(t("Carburant aujourd’hui", "المازوط اليوم"), money(fuel_today))
+        week_fuel_col.metric(t("Carburant cette semaine", "المازوط هاد السيمانة"), money(fuel_week))
+        st.caption(t(
+            "Les primes ne sont pas encore reliées à un programme. Les dépenses de carburant sont enregistrées par la voix (« gasoil 200 dirhams ») ou dans la saisie de secours.",
+            "البونيس ما مربوطش ببرنامج دابا. سجل المازوط بالصوت (« مازوط ميتين درهم ») ولا من التسجيل اليدوي."
+        ))
+
+        with st.container(border=True):
+            st.markdown(f"### 🆘 {t('Aide et signalement', 'المساعدة والتبليغ')}")
+            with st.form("driver_ride_report_form"):
+                report_type = st.selectbox(
+                    t("Que s’est-il passé ?", "شنو وقع؟"),
+                    [t("Problème avec un client", "مشكل مع الراكب"), t("Problème de tarif", "مشكل فالثمن"), t("Sécurité", "السلامة"), t("Autre", "شي حاجة أخرى")],
+                    key="driver_report_type",
+                )
+                report_detail = st.text_input(t("Détail facultatif", "تفاصيل (اختياري)"), max_chars=240, key="driver_report_detail")
+                send_driver_report = st.form_submit_button(t("Envoyer", "صيفط"), type="primary", use_container_width=True)
+            if send_driver_report:
+                st.session_state.ride_reports.append({
+                    "ride_id": "chauffeur-" + uuid.uuid4().hex[:8], "by": "driver", "kind": report_type,
+                    "note": report_detail.strip(), "created_at": datetime.now().astimezone().isoformat(),
+                })
+                st.success(t("Votre signalement est enregistré.", "البلاغ ديالك تسجل."))
+
+        unsaved_entries = [entry for entry in st.session_state.driver_voice_entries if not entry.get("saved")]
+        if unsaved_entries and supabase_storage_configured() and is_real_user:
+            if st.button(t("Réessayer l’envoi", "عاود صيفط"), key="sync_driver_entries", type="primary", use_container_width=True):
+                try:
+                    for entry in unsaved_entries:
+                        save_driver_entry_cloud(entry)
+                        entry["saved"] = True
+                except (requests.RequestException, RuntimeError):
+                    st.warning(t("Réseau indisponible. Réessayez plus tard.", "الريزو مقطوع. عاود من بعد."))
+                else:
+                    st.success(t("Les saisies sont enregistrées.", "التسجيلات تسجلو."))
+        if st.session_state.driver_voice_entries:
+            voice_kind_label = lambda kind: (
+                t("Destination", "الوجهة") if kind.startswith("📍")
+                else t("Course", "كورسة") if kind.startswith("🚕")
+                else t("Dépense", "مصروف") if kind.startswith("💸")
+                else kind
+            )
+            with st.expander(f"📋 {t('Historique vocal', 'التسجيلات')} · {len(st.session_state.driver_voice_entries)}"):
+                for voice_entry in reversed(st.session_state.driver_voice_entries[-5:]):
+                    save_state = t("Enregistrée", "تسجلات") if voice_entry.get("saved") else t("À synchroniser", "خاصها تترفع")
+                    st.markdown(
+                        f"<div class='card' style='font-size:1rem;margin-bottom:.5rem'>"
+                        f"{html.escape(voice_kind_label(voice_entry['kind']))} · {voice_entry['time']} · {save_state}<br>"
+                        f"{html.escape(voice_entry['text'])}</div>",
+                        unsafe_allow_html=True,
+                    )
+
+    with driver_translator_tab:
+        st.markdown("<div id='driver-translator'></div>", unsafe_allow_html=True)
+        st.write("")
+        st.markdown(f"## 🌍 {t('Traduire pour le passager', 'ترجم للراكب')}")
+        with st.form("driver_interpreter_form"):
+            traveller_language = st.selectbox(
+                t("Langue du passager", "لغة الراكب"), list(TRAVELLER_LANGUAGES.keys()),
+                format_func=lambda value: TRAVELLER_LANGUAGES_DARIJA[value] if is_darija else value,
+                key="traveller_language",
+            )
+            audio_clip = st.audio_input(t("🎙️ Appuyez et dites une phrase en darija", "🎙️ ضغط وهضر بالدارجة"), sample_rate=16000, key="driver_darija_audio")
+            translate_now = st.form_submit_button(t("Traduire", "ترجم"), type="primary", use_container_width=True)
+
+        if translate_now:
+            st.session_state.pop("driver_interpreter_result", None)
+            if audio_clip is None:
+                st.warning(t("Enregistrez d’abord une phrase.", "سجل شي جملة اللول."))
+            else:
+                with st.spinner(t("Écoute et traduction…", "كنسمع ونترجم…")):
                     try:
-                        translated_text, provider_name = translate_darija_text(spoken_darija, target_code)
-                        st.session_state.driver_interpreter_result["translation"] = translated_text
-                        st.session_state.driver_interpreter_result["provider"] = provider_name
+                        spoken_darija = transcribe_darija_audio(audio_clip)
+                        target_code, target_voice = TRAVELLER_LANGUAGES[traveller_language]
+                        st.session_state.driver_interpreter_result = {
+                            "source": spoken_darija,
+                            "translation": "",
+                            "language": traveller_language,
+                            "voice": target_voice,
+                            "target_code": target_code,
+                        }
+                    except sr.UnknownValueError:
+                        st.error(t("Je n’ai pas compris. Parlez près du téléphone et réessayez.", "ما فهمتش. قرب للتليفون وعاود."))
+                    except sr.RequestError:
+                        st.error(t("Réseau indisponible. Réessayez dans un instant.", "الريزو مقطوع. عاود من بعد."))
+                    else:
+                        try:
+                            translated_text, provider_name = translate_darija_text(spoken_darija, target_code)
+                            st.session_state.driver_interpreter_result["translation"] = translated_text
+                            st.session_state.driver_interpreter_result["provider"] = provider_name
+                        except (TranslationUnavailable, ValueError) as error:
+                            st.session_state.driver_translation_tech_error = str(error)
+                            st.warning(t("Traduction indisponible pour le moment. Réessayez dans un instant.", "الترجمة ما خداماش دابا. عاود من بعد شوية."))
+
+        result = st.session_state.get("driver_interpreter_result")
+        if result:
+            st.markdown(f"### 🗣️ {t('Phrase reconnue', 'الجملة اللي تسمعات')}")
+            st.markdown(f"<div class='card' dir='rtl' style='font-size:1.35rem'>{html.escape(result['source'])}</div>", unsafe_allow_html=True)
+            st.markdown(f"### 🌍 {html.escape(result['language'])}")
+            if result["translation"]:
+                direction = "rtl" if result["target_code"] == "ar" else "ltr"
+                st.markdown(f"<div class='card' dir='{direction}' style='font-size:1.35rem;min-height:4.5rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
+                audio_player(result["translation"], result["target_code"], t("🔊 Faire écouter", "🔊 سمعو الترجمة"))
+            else:
+                st.markdown(
+                    "<div class='card' style='font-size:1.1rem;min-height:4.5rem;color:#333'>"
+                    f"{html.escape(t('La traduction apparaîtra ici.', 'الترجمة غادي تبان هنا.'))}</div>",
+                    unsafe_allow_html=True,
+                )
+                if st.button(t("Réessayer", "عاود"), key="retry_driver_translation"):
+                    try:
+                        translated_text, provider_name = translate_darija_text(result["source"], result["target_code"])
+                        result["translation"] = translated_text
+                        result["provider"] = provider_name
+                        st.rerun()
                     except (TranslationUnavailable, ValueError) as error:
                         st.session_state.driver_translation_tech_error = str(error)
                         st.warning(t("Traduction indisponible pour le moment. Réessayez dans un instant.", "الترجمة ما خداماش دابا. عاود من بعد شوية."))
+        st.caption(t("Vérifiez la traduction avec le passager.", "تأكد من الترجمة مع الراكب."))
 
-    result = st.session_state.get("driver_interpreter_result")
-    if result:
-        st.markdown(f"### 🗣️ {t('Phrase reconnue', 'الجملة اللي تسمعات')}")
-        st.markdown(f"<div class='card' dir='rtl' style='font-size:1.35rem'>{html.escape(result['source'])}</div>", unsafe_allow_html=True)
-        st.markdown(f"### 🌍 {html.escape(result['language'])}")
-        if result["translation"]:
-            direction = "rtl" if result["target_code"] == "ar" else "ltr"
-            st.markdown(f"<div class='card' dir='{direction}' style='font-size:1.35rem;min-height:4.5rem'>{html.escape(result['translation'])}</div>", unsafe_allow_html=True)
-            audio_player(result["translation"], result["target_code"], t("🔊 Faire écouter", "🔊 سمعو الترجمة"))
-        else:
-            st.markdown(
-                "<div class='card' style='font-size:1.1rem;min-height:4.5rem;color:#333'>"
-                f"{html.escape(t('La traduction apparaîtra ici.', 'الترجمة غادي تبان هنا.'))}</div>",
-                unsafe_allow_html=True,
-            )
-            if st.button(t("Réessayer", "عاود"), key="retry_driver_translation"):
-                try:
-                    translated_text, provider_name = translate_darija_text(result["source"], result["target_code"])
-                    result["translation"] = translated_text
-                    result["provider"] = provider_name
-                    st.rerun()
-                except (TranslationUnavailable, ValueError) as error:
-                    st.session_state.driver_translation_tech_error = str(error)
-                    st.warning(t("Traduction indisponible pour le moment. Réessayez dans un instant.", "الترجمة ما خداماش دابا. عاود من بعد شوية."))
-    st.caption(t("Vérifiez la traduction avec le passager.", "تأكد من الترجمة مع الراكب."))
+        with st.expander(t("Infos développeur", "معلومات تقنية")):
+            st.caption("Les indices de demande sont indicatifs et ne sont pas reliés aux données météo, au trafic ou aux événements en direct.")
+            st.caption("Les recettes et dépenses sont conservées après la session si Supabase est configuré et si la table driver_finance est créée. Les commandes vocales demandent aussi les tables d’historique prévues dans supabase_driver_entries.sql.")
+            if st.session_state.get("driver_translation_tech_error"):
+                st.code(st.session_state.driver_translation_tech_error)
 
-    with st.expander(t("Infos développeur", "معلومات تقنية")):
-        st.caption("Les indices de demande sont indicatifs et ne sont pas reliés aux données météo, au trafic ou aux événements en direct.")
-        st.caption("Les recettes et dépenses sont conservées après la session si Supabase est configuré et si la table driver_finance est créée. Les commandes vocales demandent aussi les tables d’historique prévues dans supabase_driver_entries.sql.")
-        if st.session_state.get("driver_translation_tech_error"):
-            st.code(st.session_state.driver_translation_tech_error)
-
-    st.markdown(
-        f"""
-        <style>
-        [data-testid="stAppViewContainer"] .main .block-container {{ padding-bottom:6rem; }}
-        .driver-bottom-nav {{ position:fixed; left:0; right:0; bottom:0; z-index:999;
-            display:grid; grid-template-columns:repeat(4,1fr); gap:.25rem; padding:.45rem .55rem;
-            background:#111; border-top:2px solid #f5c542; box-shadow:0 -4px 16px #0002; }}
-        .driver-bottom-nav a {{ color:#fff !important; text-align:center; text-decoration:none;
-            font-size:.82rem; font-weight:700; padding:.4rem .15rem; border-radius:8px; }}
-        .driver-bottom-nav a:focus, .driver-bottom-nav a:hover {{ background:#333; }}
-        [id^='driver-'] {{ scroll-margin-top:1rem; }}
-        @media (max-width:520px) {{ .driver-bottom-nav a {{ font-size:.68rem; }} }}
-        </style>
-        <nav class="driver-bottom-nav" aria-label="{t('Navigation chauffeur', 'تنقل السائق')}">
-            <a href="#driver-rides">🚕 {t('Courses', 'الكورسات')}</a>
-            <a href="#driver-gains">💰 {t('Mes gains', 'فلوسي')}</a>
-            <a href="#driver-bonus">🎁 {t('Bonus & carburant', 'البونيس والمازوط')}</a>
-            <a href="#driver-translator">🗣️ {t('Traducteur', 'الترجمة')}</a>
-        </nav>
-        """,
-        unsafe_allow_html=True,
-    )
 
 else:
     if is_real_user and supabase_storage_configured() and not st.session_state.get("owner_history_loaded"):

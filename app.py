@@ -1537,15 +1537,23 @@ elif mode == "🚕 Chauffeur":
             driver_city_names = sorted({city["name"] for city in FALLBACK_CITIES.values()}, key=str.casefold)
         if not driver_city_names:
             driver_city_names = ["Casablanca", "Rabat"]
-        current_city_col, target_city_col = st.columns(2)
+        default_city_index = next((index for index, name in enumerate(driver_city_names) if name.casefold() == "casablanca"), 0)
+        current_city_col, target_city_col = st.columns(2) if driver_vehicle_type == "Grand taxi" else (st.container(), None)
         with current_city_col:
-            driver_current_city = st.selectbox(t("Je suis à", "أنا فـ"), driver_city_names, key="driver_current_city")
-        with target_city_col:
-            driver_target_city = st.selectbox(
-                t("Je vais vers", "فين غادي"), driver_city_names,
-                key="driver_target_city",
-                help=t("Les courses de cette ville vers votre destination s’affichent.", "غادي يبانوا طلبات هاد المدينة لوجهتك."),
+            driver_current_city = st.selectbox(
+                t("Ma ville", "المدينة ديالي"), driver_city_names,
+                index=default_city_index, key="driver_current_city",
             )
+        if target_city_col is not None:
+            with target_city_col:
+                driver_target_city = st.selectbox(
+                    t("Ma ligne · destination", "الخط · الوجهة"), driver_city_names,
+                    index=min(default_city_index + 1, len(driver_city_names) - 1),
+                    key="driver_target_city",
+                    help=t("Les commandes de cette ligne s’affichent.", "غادي يبانوا طلبات هاد الخط."),
+                )
+        else:
+            driver_target_city = None
         st.caption(t("Les nouvelles commandes s’actualisent automatiquement.", "الطلبات الجديدة كيتحدّثو بوحدهم."))
         st.markdown("<div id='driver-rides'></div>", unsafe_allow_html=True)
 
@@ -1573,24 +1581,36 @@ elif mode == "🚕 Chauffeur":
             matching_requests = [
                 request for request in available_ride_requests
                 if request.get("origin_city", "").casefold() == origin_city.casefold()
-                and request.get("destination_city", "").casefold() == destination_city.casefold()
+                and (
+                    destination_city is None
+                    or request.get("destination_city", "").casefold() == destination_city.casefold()
+                )
                 and request.get("taxi_type") == taxi_kind
                 and str(request.get("id")) not in st.session_state.setdefault("ignored_ride_request_ids", [])
             ]
             matching_requests.sort(key=lambda request: request.get("created_at", ""), reverse=True)
             with st.container(border=True):
-                st.markdown(f"### 🛎️ {t('Commandes pour ma destination', 'طلبات لوجهتي')} · {len(matching_requests)}")
+                list_title = t("Demandes dans ma ville", "طلبات فالمدينة ديالي") if destination_city is None else t("Demandes sur ma ligne", "طلبات فالخط ديالي")
+                st.markdown(f"### 🛎️ {list_title} · {len(matching_requests)}")
                 if not matching_requests:
-                    st.caption(t("Aucune commande ouverte près de vous ne correspond à ce trajet et à ce taxi.", "ما كاين حتى طلب مفتوح حدّاك مناسب لهاد الطريق والطاكسي."))
+                    st.caption(t("Aucune demande ouverte ne correspond à votre ville/ligne et à votre taxi.", "ما كاين حتى طلب مفتوح مناسب للمدينة ولا الخط ديالك والطاكسي."))
                 for ride_request in matching_requests:
                     request_id = str(ride_request["id"])
+                    city_lookup = {item["name"].casefold(): item for item in driver_city_data.values()}
+                    origin_data = city_lookup.get(ride_request["origin_city"].casefold())
+                    destination_data = city_lookup.get(ride_request["destination_city"].casefold())
+                    route_estimate = ""
+                    if origin_data and destination_data:
+                        estimated_km = max(3, haversine_km(origin_data, destination_data) * 1.25)
+                        estimated_minutes = max(10, round(estimated_km * 2.5))
+                        route_estimate = f" · {estimated_km:.0f} km · {estimated_minutes} min"
                     card_col, accept_col, ignore_col = st.columns([3, 1, 1])
                     with card_col:
                         st.markdown(
                             f"<div class='card' style='padding:1rem;margin-bottom:.4rem'>"
                             f"<div style='font-size:1.45rem;font-weight:800'>{html.escape(ride_request['origin_city'])} · {html.escape(ride_request['pickup_point'])}</div>"
                             f"<div style='font-size:1.2rem'>🏁 {html.escape(ride_request['destination_city'])} · {html.escape(ride_request['dropoff_point'])}</div>"
-                            f"<div style='font-size:1.05rem'>👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])}</div>"
+                            f"<div style='font-size:1.05rem'>👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])}{html.escape(route_estimate)}</div>"
                             f"<div class='fare' style='font-size:2rem;margin-top:.2rem'>{money(float(ride_request['fare_mad']))}</div></div>",
                             unsafe_allow_html=True,
                         )
@@ -1637,7 +1657,7 @@ elif mode == "🚕 Chauffeur":
             st.markdown(f"## 📡 {t('Radar de demande', 'فين كاين الطلب')}")
             st.caption(t(
                 "3 repères conseillés autour de vous. Indications estimatives, sans données de trafic en direct.",
-                "3 بلايص قريبة مقترحة. غير مؤشرات، ماشي معلومات مباشرة على الزحام."
+            "3 بلايص مقترحة فالمدينة. غير مؤشرات، ماشي معلومات مباشرة على الزحام."
             ))
             signal_labels = {
                 "Heure de pointe matin": t("Pointe du matin", "الزحام ديال الصباح"),
@@ -1931,6 +1951,14 @@ elif mode == "🚕 Chauffeur":
         finance_cols[1].metric(t("Frais", "المصاريف"), money(expenses_today))
         finance_cols[2].metric(t("Net en poche", "الصافي"), money(net_today))
         finance_cols[3].metric(t("Courses", "الكورسات"), str(trips_today))
+        benefit_cols = st.columns(3)
+        benefit_cols[0].metric(t("Commission TAXIYA · démo", "عمولة TAXIYA · تجريبية"), "0 %")
+        benefit_cols[1].metric(t("Visibilité", "الظهور"), t("Demandes filtrées", "طلبات مناسبة"))
+        benefit_cols[2].metric(t("Réductions carburant/entretien", "تخفيضات المازوط والصيانة"), t("Pas encore actives", "مازال ما كايناش"))
+        st.caption(t(
+            "La démo n’applique aucune commission. Les offres carburant et entretien seront ajoutées après accord avec des partenaires; aucune réduction n’est active actuellement.",
+            "فالنسخة التجريبية ما كايناش عمولة. تخفيضات المازوط والصيانة غادي تزيد من بعد الاتفاق مع الشركاء؛ دابا ما كاين حتى تخفيض خدام."
+        ))
 
         finance_generation = st.session_state.get("driver_finance_input_generation", 0)
         with st.expander(t("Saisie manuelle de secours", "الإدخال باليد إلا تعذر الصوت")):

@@ -3,6 +3,7 @@ import math
 import html
 import io
 import re
+import threading
 import unicodedata
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
@@ -425,6 +426,68 @@ def twilio_auth_configured():
 
 def supabase_storage_configured():
     return bool(optional_secret("url", "supabase") and optional_secret("secret_key", "supabase"))
+
+
+@st.cache_resource
+def shared_ride_request_store():
+    return {"items": [], "lock": threading.Lock()}
+
+
+def save_ride_request_cloud(ride_request):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.post(
+        f"{project_url}/rest/v1/ride_requests",
+        params={"on_conflict": "id"},
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates,return=minimal",
+        },
+        json=ride_request,
+        timeout=8,
+    )
+    response.raise_for_status()
+
+
+def load_open_ride_requests_cloud():
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.get(
+        f"{project_url}/rest/v1/ride_requests",
+        params={
+            "select": "id,origin_city,destination_city,pickup_point,dropoff_point,taxi_type,passenger_count,fare_mad,payment,created_at,status",
+            "status": "eq.open",
+            "order": "created_at.desc",
+            "limit": "100",
+        },
+        headers={"apikey": secret_key},
+        timeout=8,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def accept_ride_request_cloud(request_id, driver_user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.patch(
+        f"{project_url}/rest/v1/ride_requests",
+        params={"id": f"eq.{request_id}", "status": "eq.open"},
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "return=representation",
+        },
+        json={
+            "status": "accepted",
+            "driver_user_id": driver_user_id,
+            "accepted_at": datetime.now().astimezone().isoformat(),
+        },
+        timeout=8,
+    )
+    response.raise_for_status()
+    return bool(response.json())
 
 
 def send_phone_code(phone_number):
@@ -1150,16 +1213,17 @@ with st.sidebar:
             st.rerun()
     st.divider()
     sidebar_darija = st.session_state.get("driver_interface_language", "Français") == "Darija"
+    if st.session_state.get("app_mode") == "🏨 Partenaires":
+        st.session_state.app_mode = "🧳 Voyageur"
     mode = st.radio(
         "Choisir l’espace",
-        ["🧳 Voyageur", "🚕 Chauffeur", "🧾 Propriétaire", "🏨 Partenaires"],
+        ["🧳 Voyageur", "🚕 Chauffeur", "🧾 Propriétaire"],
         label_visibility="collapsed",
         key="app_mode",
         format_func=lambda item: {
             "🧳 Voyageur": "🧳 المسافر" if sidebar_darija else "🧳 Voyageur",
             "🚕 Chauffeur": "🚕 السائق" if sidebar_darija else "🚕 Chauffeur",
             "🧾 Propriétaire": "🧾 مول الطوموبيل" if sidebar_darija else "🧾 Propriétaire",
-            "🏨 Partenaires": "🏨 الشركاء" if sidebar_darija else "🏨 Partenaires",
         }[item],
     )
     if mode == "🚕 Chauffeur":
@@ -1255,6 +1319,31 @@ if mode == "🧳 Voyageur":
                 "minutes": minutes,
                 "distance_km": distance_km,
             }
+            ride_request = {
+                "id": st.session_state.receipt["id"],
+                "origin_city": origin["name"],
+                "destination_city": destination["name"],
+                "pickup_point": pickup_point,
+                "dropoff_point": dropoff_point,
+                "taxi_type": taxi_type,
+                "passenger_count": int(passenger_count),
+                "fare_mad": float(fare_mad),
+                "payment": payment,
+                "status": "open",
+                "created_at": now.isoformat(),
+            }
+            st.session_state.receipt["ride_request_status"] = "memory"
+            if supabase_storage_configured():
+                try:
+                    save_ride_request_cloud(ride_request)
+                    st.session_state.receipt["ride_request_status"] = "cloud"
+                except requests.RequestException:
+                    st.session_state.receipt["ride_request_status"] = "memory"
+            if st.session_state.receipt["ride_request_status"] == "memory":
+                store = shared_ride_request_store()
+                with store["lock"]:
+                    store["items"] = [item for item in store["items"] if item["id"] != ride_request["id"]]
+                    store["items"].append(ride_request)
             st.session_state.rides += 1
             st.rerun()
     with right:
@@ -1274,7 +1363,7 @@ if mode == "🧳 Voyageur":
         rc1, rc2 = st.columns([1.2, .8], gap="large")
         with rc1:
             st.markdown(
-                f"<div class='receipt'><span class='pill'>Simulation · {receipt['id']}</span>"
+                f"<div class='receipt'><span class='pill'>Commande · {receipt['id']}</span>"
                 f"<div style='margin:1rem 0 .25rem;font-weight:700;font-size:1.15rem'>{html.escape(receipt['route'])}</div>"
                 f"<div class='fine'>Départ : {html.escape(receipt.get('pickup_point', ''))}<br>Arrivée : {html.escape(receipt.get('dropoff_point', ''))}</div>"
                 f"<div class='fine'>{html.escape(receipt.get('taxi_type', 'Taxi'))} · {receipt.get('passenger_count', 1)} voyageur(s)</div>"
@@ -1294,7 +1383,11 @@ if mode == "🧳 Voyageur":
                 f"Montant chauffeur : {money(receipt['fare_mad'])}\nPaiement : {receipt['payment']}\n"
             )
             st.download_button("Télécharger le reçu", receipt_text, file_name=f"recu-{receipt['id']}.txt", mime="text/plain", use_container_width=True)
-            st.caption("Réservation et paiement simulés. Aucune carte n’est débitée.")
+            if receipt.get("ride_request_status") == "cloud":
+                st.success("Votre demande a été envoyée aux chauffeurs disponibles pour cette destination.")
+            elif receipt.get("ride_request_status") == "memory":
+                st.info("Votre demande est visible aux chauffeurs sur ce serveur. Configurez Supabase et la table ride_requests pour la partager entre serveurs et la conserver après redémarrage.")
+            st.caption("Le prix est estimatif. Le paiement reste à confirmer avec le chauffeur.")
 
         st.write("")
         st.markdown("### Donner un avis sur le chauffeur")
@@ -1404,6 +1497,93 @@ elif mode == "🚕 Chauffeur":
         horizontal=True,
         key="driver_vehicle_type",
     )
+
+    try:
+        driver_city_data = load_cities()
+        driver_city_names = sorted({city["name"] for city in driver_city_data.values()}, key=str.casefold)
+    except (requests.RequestException, ValueError, KeyError):
+        driver_city_names = sorted({city["name"] for city in FALLBACK_CITIES.values()}, key=str.casefold)
+    if not driver_city_names:
+        driver_city_names = ["Casablanca", "Rabat"]
+    driver_target_city = st.selectbox(
+        t("Je vais vers", "فين غادي"),
+        driver_city_names,
+        key="driver_target_city",
+        help=t("Les demandes vers cette ville s’affichent ci-dessous.", "غادي يبانوا هنا الطلبات اللي غاديين لهاد المدينة."),
+    )
+    st.caption(t("Les nouvelles commandes s’actualisent automatiquement.", "الطلبات الجديدة كيتحدّثو بوحدهم."))
+
+    @st.fragment(run_every="15s")
+    def render_driver_ride_requests(destination_city, taxi_kind):
+        available_ride_requests = []
+        cloud_error = False
+        if supabase_storage_configured():
+            try:
+                available_ride_requests.extend(
+                    {**item, "_storage": "cloud"} for item in load_open_ride_requests_cloud()
+                )
+            except requests.RequestException:
+                cloud_error = True
+        store = shared_ride_request_store()
+        with store["lock"]:
+            local_requests = [item.copy() for item in store["items"] if item.get("status") == "open"]
+        cloud_ids = {str(item["id"]) for item in available_ride_requests}
+        available_ride_requests.extend(
+            {**item, "_storage": "memory"}
+            for item in local_requests if str(item["id"]) not in cloud_ids
+        )
+        if cloud_error and not local_requests:
+            st.warning(t("Les commandes ne sont pas disponibles. Vérifiez la connexion.", "الطلبات ما بايناش دابا. تأكد من الريزو."))
+        matching_requests = [
+            request for request in available_ride_requests
+            if request.get("destination_city", "").casefold() == destination_city.casefold()
+            and request.get("taxi_type") == taxi_kind
+        ]
+        with st.container(border=True):
+            st.markdown(f"### 🛎️ {t('Commandes pour ma destination', 'طلبات لوجهتي')} · {len(matching_requests)}")
+            if not matching_requests:
+                st.caption(t("Aucune commande ouverte ne correspond à cette ville et à ce type de taxi.", "ما كاين حتى طلب مفتوح لهاد المدينة ونوع الطاكسي."))
+            for ride_request in matching_requests:
+                request_id = str(ride_request["id"])
+                card_col, action_col = st.columns([3, 1])
+                with card_col:
+                    st.markdown(
+                        f"**{html.escape(ride_request['origin_city'])} → {html.escape(ride_request['destination_city'])}**  "
+                        f"\n📍 {html.escape(ride_request['pickup_point'])} → {html.escape(ride_request['dropoff_point'])}  "
+                        f"\n👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])} · {money(float(ride_request['fare_mad']))}"
+                    )
+                with action_col:
+                    if st.button(t("Accepter", "قبل"), key=f"accept_ride_{request_id}", type="primary", use_container_width=True):
+                        try:
+                            if ride_request.get("_storage") == "cloud":
+                                accepted = accept_ride_request_cloud(request_id, st.session_state.get("active_user_id", "driver"))
+                            else:
+                                accepted = False
+                                store = shared_ride_request_store()
+                                with store["lock"]:
+                                    for stored_request in store["items"]:
+                                        if stored_request["id"] == request_id and stored_request.get("status") == "open":
+                                            stored_request["status"] = "accepted"
+                                            stored_request["driver_user_id"] = st.session_state.get("active_user_id", "driver")
+                                            stored_request["accepted_at"] = datetime.now().astimezone().isoformat()
+                                            accepted = True
+                                            break
+                        except requests.RequestException:
+                            accepted = False
+                        if accepted:
+                            st.session_state.accepted_ride_request_id = request_id
+                            st.rerun()
+                        else:
+                            st.warning(t("Cette commande a déjà été prise ou la connexion a échoué.", "شي سائق آخر قبل الطلب ولا الريزو مقطوع."))
+            if st.session_state.get("accepted_ride_request_id"):
+                st.success(t("Commande acceptée. Rendez-vous au point de départ indiqué.", "قبلتي الطلب. سير لنقطة الانطلاق اللي باينة."))
+            if not supabase_storage_configured():
+                st.caption(t("Mode démonstration : commandes partagées entre les sessions ouvertes sur ce serveur.", "نسخة تجريبية: الطلبات كيتشاركو بين الجلسات المفتوحة فهاد السيرفر."))
+
+    if available:
+        render_driver_ride_requests(driver_target_city, driver_vehicle_type)
+    else:
+        st.info(t("Passez en mode Disponible pour recevoir les commandes.", "خاصك تكون متاح باش يبانولك الطلبات."))
 
     if driver_vehicle_type == "Petit taxi":
         st.markdown(f"## 📍 {t('Où chercher une course', 'فين تقلب على شي كورسة')}")
@@ -1844,15 +2024,6 @@ elif mode == "🚕 Chauffeur":
         st.caption("Les recettes et dépenses sont conservées après la session si Supabase est configuré et si la table driver_finance est créée. Les commandes vocales demandent aussi les tables d’historique prévues dans supabase_driver_entries.sql.")
         if st.session_state.get("driver_translation_tech_error"):
             st.code(st.session_state.driver_translation_tech_error)
-
-elif mode == "🏨 Partenaires":
-    header("", "Organiser un transfert", "Choisissez l’établissement, le trajet et le nombre de voyageurs.")
-    hotel = st.selectbox("Établissement", ["Hôtel Atlas · Casablanca", "Riad Medina · Casablanca", "Hôtel partenaire · Centre-ville", "Autre partenaire"])
-    transfer = st.selectbox("Trajet", ["Aéroport Mohammed V → Hôtel", "Hôtel → Stade Mohammed V", "Hôtel → Gare Casa-Voyageurs"])
-    guest_count = st.number_input("Nombre de voyageurs", min_value=1, max_value=8, value=2)
-    travel_date = st.date_input("Date")
-    if st.button("Envoyer la demande", type="primary", use_container_width=True):
-        st.success(f"Demande simulée · {hotel} · {transfer} · {travel_date.strftime('%d/%m/%Y')} · {guest_count} voyageur(s).")
 
 else:
     if is_real_user and supabase_storage_configured() and not st.session_state.get("owner_history_loaded"):

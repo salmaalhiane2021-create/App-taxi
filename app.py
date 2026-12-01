@@ -527,6 +527,23 @@ def shared_ride_request_store():
     return {"items": [], "lock": threading.Lock()}
 
 
+@st.cache_resource
+def shared_driver_finance_store():
+    return {"items": [], "lock": threading.Lock()}
+
+
+@st.cache_resource
+def shared_driver_entry_store():
+    return {"items": [], "lock": threading.Lock()}
+
+
+RIDE_REQUEST_FIELDS = (
+    "id,traveller_user_id,origin_city,destination_city,pickup_point,dropoff_point,"
+    "taxi_type,passenger_count,fare_mad,payment,status,driver_user_id,created_at,"
+    "accepted_at,started_at,completed_at,cancelled_at"
+)
+
+
 def save_ride_request_cloud(ride_request):
     project_url = optional_secret("url", "supabase").rstrip("/")
     secret_key = optional_secret("secret_key", "supabase")
@@ -550,8 +567,8 @@ def load_open_ride_requests_cloud():
     response = requests.get(
         f"{project_url}/rest/v1/ride_requests",
         params={
-            "select": "id,origin_city,destination_city,pickup_point,dropoff_point,taxi_type,passenger_count,fare_mad,payment,created_at,status",
-            "status": "eq.open",
+            "select": RIDE_REQUEST_FIELDS,
+            "status": "eq.pending",
             "order": "created_at.desc",
             "limit": "100",
         },
@@ -562,22 +579,105 @@ def load_open_ride_requests_cloud():
     return response.json()
 
 
+def load_traveller_ride_requests_cloud(traveller_user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.get(
+        f"{project_url}/rest/v1/ride_requests",
+        params={
+            "select": RIDE_REQUEST_FIELDS,
+            "traveller_user_id": f"eq.{traveller_user_id}",
+            "order": "created_at.desc",
+            "limit": "20",
+        },
+        headers={"apikey": secret_key},
+        timeout=8,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def load_driver_active_ride_cloud(driver_user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.get(
+        f"{project_url}/rest/v1/ride_requests",
+        params={
+            "select": RIDE_REQUEST_FIELDS,
+            "driver_user_id": f"eq.{driver_user_id}",
+            "status": "eq.in_progress",
+            "order": "started_at.desc",
+            "limit": "1",
+        },
+        headers={"apikey": secret_key},
+        timeout=8,
+    )
+    response.raise_for_status()
+    rows = response.json()
+    return {**rows[0], "_storage": "cloud"} if rows else None
+
+
 def accept_ride_request_cloud(request_id, driver_user_id):
     project_url = optional_secret("url", "supabase").rstrip("/")
     secret_key = optional_secret("secret_key", "supabase")
     response = requests.patch(
         f"{project_url}/rest/v1/ride_requests",
-        params={"id": f"eq.{request_id}", "status": "eq.open"},
+        params={"id": f"eq.{request_id}", "status": "eq.pending"},
         headers={
             "apikey": secret_key,
             "Content-Type": "application/json",
             "Prefer": "return=representation",
         },
         json={
-            "status": "accepted",
+            "status": "in_progress",
             "driver_user_id": driver_user_id,
             "accepted_at": datetime.now().astimezone().isoformat(),
+            "started_at": datetime.now().astimezone().isoformat(),
         },
+        timeout=8,
+    )
+    response.raise_for_status()
+    return bool(response.json())
+
+
+def complete_ride_request_cloud(request_id, driver_user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.patch(
+        f"{project_url}/rest/v1/ride_requests",
+        params={
+            "id": f"eq.{request_id}",
+            "driver_user_id": f"eq.{driver_user_id}",
+            "status": "eq.in_progress",
+        },
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "return=representation",
+        },
+        json={"status": "completed", "completed_at": datetime.now().astimezone().isoformat()},
+        timeout=8,
+    )
+    response.raise_for_status()
+    return bool(response.json())
+
+
+def cancel_ride_request_cloud(request_id, traveller_user_id):
+    project_url = optional_secret("url", "supabase").rstrip("/")
+    secret_key = optional_secret("secret_key", "supabase")
+    response = requests.patch(
+        f"{project_url}/rest/v1/ride_requests",
+        params={
+            "id": f"eq.{request_id}",
+            "traveller_user_id": f"eq.{traveller_user_id}",
+            "status": "eq.pending",
+        },
+        headers={
+            "apikey": secret_key,
+            "Content-Type": "application/json",
+            "Prefer": "return=representation",
+        },
+        json={"status": "cancelled", "cancelled_at": datetime.now().astimezone().isoformat()},
         timeout=8,
     )
     response.raise_for_status()
@@ -678,6 +778,36 @@ def load_driver_entries_cloud(user_id):
         }
         for row in reversed(rows)
     ]
+
+
+def record_driver_activity_entry(kind, text, record_id=None):
+    entry = {
+        "id": record_id or uuid.uuid4().hex,
+        "user_id": st.session_state.get("active_user_id", "demo"),
+        "kind": kind,
+        "text": text[:1000],
+        "time": datetime.now().astimezone().strftime("%H:%M"),
+        "created_at": datetime.now().astimezone().isoformat(),
+        "saved": False,
+    }
+    current = st.session_state.setdefault("driver_voice_entries", [])
+    existing_index = next((i for i, item in enumerate(current) if item.get("id") == entry["id"]), None)
+    if existing_index is None:
+        current.append(entry)
+    else:
+        current[existing_index] = entry
+    entry_store = shared_driver_entry_store()
+    with entry_store["lock"]:
+        entry_store["items"] = [item for item in entry_store["items"] if item.get("id") != entry["id"]]
+        entry_store["items"].append(entry.copy())
+    if supabase_storage_configured():
+        try:
+            save_driver_entry_cloud(entry)
+            entry["saved"] = True
+            return "saved"
+        except (requests.RequestException, RuntimeError):
+            return "pending"
+    return "session_only"
 
 
 def save_owner_record_cloud(record):
@@ -789,6 +919,10 @@ def record_driver_finance(record_type, category, amount, day, note="", record_id
         st.session_state.driver_finance_records.append(record)
     else:
         st.session_state.driver_finance_records[existing_index] = record
+    finance_store = shared_driver_finance_store()
+    with finance_store["lock"]:
+        finance_store["items"] = [item for item in finance_store["items"] if item.get("id") != record["id"]]
+        finance_store["items"].append(record.copy())
     if supabase_storage_configured() and st.session_state.get("is_real_user", False):
         try:
             save_driver_finance_cloud(record)
@@ -1143,6 +1277,8 @@ def header(kicker, title, subtitle):
 
 if "receipt" not in st.session_state:
     st.session_state.receipt = None
+if "traveller_ride_history" not in st.session_state:
+    st.session_state.traveller_ride_history = []
 if "rides" not in st.session_state:
     st.session_state.rides = 1
 if "reviews" not in st.session_state:
@@ -1250,7 +1386,6 @@ if not is_real_user and (oidc_enabled or phone_auth_enabled):
                         else:
                             st.session_state.otp_attempts = st.session_state.get("otp_attempts", 0) + 1
                             st.warning("Code incorrect ou expiré. Vérifiez le SMS et réessayez.")
-    st.stop()
 
 if not is_real_user:
     if not st.session_state.get("demo_access", False) or not st.session_state.get("demo_phone"):
@@ -1280,7 +1415,7 @@ if not is_real_user:
                 st.session_state.demo_role = demo_role
                 st.rerun()
         st.stop()
-    st.session_state.setdefault("active_user_id", "demo:" + uuid.uuid4().hex)
+    st.session_state.setdefault("active_user_id", "demo:" + st.session_state.get("demo_phone", "anonymous"))
 else:
     if phone_logged_in:
         st.session_state.active_user_id = "phone:" + verified_phone
@@ -1439,6 +1574,7 @@ if mode == "🧳 Voyageur":
             }
             ride_request = {
                 "id": st.session_state.receipt["id"],
+                "traveller_user_id": st.session_state.get("active_user_id", "anonymous"),
                 "origin_city": origin["name"],
                 "destination_city": destination["name"],
                 "pickup_point": pickup_point,
@@ -1447,9 +1583,17 @@ if mode == "🧳 Voyageur":
                 "passenger_count": int(passenger_count),
                 "fare_mad": float(fare_mad),
                 "payment": payment,
-                "status": "open",
+                "status": "pending",
                 "created_at": now.isoformat(),
+                "accepted_at": None,
+                "started_at": None,
+                "completed_at": None,
+                "cancelled_at": None,
             }
+            st.session_state.traveller_ride_history = [
+                item for item in st.session_state.traveller_ride_history
+                if str(item.get("id")) != ride_request["id"]
+            ] + [ride_request.copy()]
             st.session_state.receipt["ride_request_status"] = "memory"
             if supabase_storage_configured():
                 try:
@@ -1457,11 +1601,10 @@ if mode == "🧳 Voyageur":
                     st.session_state.receipt["ride_request_status"] = "cloud"
                 except requests.RequestException:
                     st.session_state.receipt["ride_request_status"] = "memory"
-            if st.session_state.receipt["ride_request_status"] == "memory":
-                store = shared_ride_request_store()
-                with store["lock"]:
-                    store["items"] = [item for item in store["items"] if item["id"] != ride_request["id"]]
-                    store["items"].append(ride_request)
+            store = shared_ride_request_store()
+            with store["lock"]:
+                store["items"] = [item for item in store["items"] if item["id"] != ride_request["id"]]
+                store["items"].append(ride_request.copy())
             st.session_state.rides += 1
             st.rerun()
     with right:
@@ -1519,6 +1662,87 @@ if mode == "🧳 Voyageur":
 
     receipt = st.session_state.receipt
     if receipt:
+        @st.fragment(run_every="12s")
+        def render_traveller_ride_status(traveller_user_id):
+            visible_requests = []
+            cloud_error = False
+            if supabase_storage_configured():
+                try:
+                    visible_requests = [
+                        {**item, "_storage": "cloud"}
+                        for item in load_traveller_ride_requests_cloud(traveller_user_id)
+                    ]
+                except requests.RequestException:
+                    cloud_error = True
+            store = shared_ride_request_store()
+            with store["lock"]:
+                local_requests = [
+                    item.copy() for item in store["items"]
+                    if item.get("traveller_user_id") == traveller_user_id
+                ]
+            known_ids = {str(item.get("id")) for item in visible_requests}
+            visible_requests.extend(
+                {**item, "_storage": "memory"}
+                for item in local_requests if str(item.get("id")) not in known_ids
+            )
+            for item in st.session_state.traveller_ride_history:
+                if item.get("traveller_user_id") == traveller_user_id and str(item.get("id")) not in {
+                    str(row.get("id")) for row in visible_requests
+                }:
+                    visible_requests.append({**item, "_storage": "session"})
+            visible_requests.sort(key=lambda item: item.get("created_at", ""), reverse=True)
+            with st.container(border=True):
+                st.markdown("### Suivi de vos courses")
+                if cloud_error:
+                    st.caption("Connexion momentanément indisponible · dernier état de session affiché.")
+                if not visible_requests:
+                    st.caption("Aucune demande pour le moment.")
+                status_labels = {
+                    "pending": "🟠 En attente",
+                    "accepted": "🟢 Acceptée",
+                    "in_progress": "🔵 En cours",
+                    "completed": "✅ Terminée",
+                    "cancelled": "⚪ Annulée",
+                    "open": "🟠 En attente",
+                }
+                for ride in visible_requests[:5]:
+                    request_id = str(ride["id"])
+                    status = ride.get("status", "pending")
+                    ride_col, cancel_col = st.columns([4, 1])
+                    with ride_col:
+                        st.markdown(
+                            f"<div class='card' style='padding:.9rem 1rem;margin:.3rem 0'>"
+                            f"<b>{html.escape(ride.get('origin_city', ''))} → {html.escape(ride.get('destination_city', ''))}</b>"
+                            f"<span style='float:right;font-weight:750'>{html.escape(status_labels.get(status, status))}</span><br>"
+                            f"<span class='fine'>{html.escape(ride.get('pickup_point', ''))} · {money(float(ride.get('fare_mad', 0) or 0))}</span>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
+                    with cancel_col:
+                        if status in {"pending", "open"} and st.button("Annuler", key=f"cancel_ride_{request_id}", use_container_width=True):
+                            try:
+                                if ride.get("_storage") == "cloud":
+                                    changed = cancel_ride_request_cloud(request_id, traveller_user_id)
+                                else:
+                                    changed = False
+                                    with store["lock"]:
+                                        for stored in store["items"]:
+                                            if str(stored.get("id")) == request_id and stored.get("status") in {"pending", "open"}:
+                                                stored["status"] = "cancelled"
+                                                stored["cancelled_at"] = datetime.now().astimezone().isoformat()
+                                                changed = True
+                                                break
+                                if changed:
+                                    for saved in st.session_state.traveller_ride_history:
+                                        if str(saved.get("id")) == request_id:
+                                            saved["status"] = "cancelled"
+                                            saved["cancelled_at"] = datetime.now().astimezone().isoformat()
+                                    st.rerun()
+                                else:
+                                    st.warning("La course a déjà été prise ou annulée.")
+                            except requests.RequestException:
+                                st.warning("Réseau indisponible : la course n’a pas été annulée.")
+        render_traveller_ride_status(st.session_state.get("active_user_id", "anonymous"))
         st.write("")
         st.markdown("### Votre reçu numérique")
         rc1, rc2 = st.columns([1.2, .8], gap="large")
@@ -1640,6 +1864,10 @@ elif mode == "🚕 Chauffeur":
                 st.session_state.driver_finance_unavailable = False
 
     header("", t("Espace chauffeur", "فضاء السائق"), "")
+    driver_notice = st.session_state.pop("driver_action_notice", None)
+    if driver_notice:
+        notice_type, notice_text = driver_notice
+        getattr(st, notice_type)(notice_text)
     top_language_col, top_status_col, top_earnings_col = st.columns([1.05, 1.15, 1.2])
     with top_language_col:
         driver_language = st.selectbox(
@@ -1649,12 +1877,34 @@ elif mode == "🚕 Chauffeur":
         )
     is_darija = driver_language == "Darija"
     t = lambda french, darija: darija if is_darija else french
+    active_ride = None
+    driver_user_id = st.session_state.get("active_user_id", "driver")
+    if st.session_state.get("accepted_ride_request_id"):
+        store = shared_ride_request_store()
+        with store["lock"]:
+            active_ride = next(
+                (item.copy() for item in store["items"]
+                 if str(item.get("id")) == str(st.session_state.accepted_ride_request_id)
+                 and item.get("status") == "in_progress"),
+                None,
+            )
+    if active_ride is None and supabase_storage_configured():
+        try:
+            active_ride = load_driver_active_ride_cloud(driver_user_id)
+            if active_ride:
+                st.session_state.accepted_ride_request_id = str(active_ride["id"])
+        except requests.RequestException:
+            pass
     with top_status_col:
         if st.session_state.pop("driver_mark_occupied", False):
             st.session_state.driver_available = False
         if st.session_state.pop("driver_mark_available", False):
             st.session_state.driver_available = True
+        if active_ride:
+            st.session_state.driver_available = False
         available = st.toggle(t("Libre pour une course", "متاح للكورسات"), value=True, key="driver_available")
+        if active_ride:
+            available = False
         status_label = t("EN LIGNE", "متصل") if available else t("HORS LIGNE", "ما متصلش")
         status_note = t("Les demandes de course sont visibles.", "طلبات الكورسات باينين ليك.") if available else t("Vous ne recevez pas de demandes.", "ما غاديش يوصلك طلب دابا.")
         status_class = "is-online" if available else "is-offline"
@@ -1663,12 +1913,48 @@ elif mode == "🚕 Chauffeur":
             f"<div><b>{status_label}</b><small>{status_note}</small></div></div>",
             unsafe_allow_html=True,
         )
-    if st.session_state.get("accepted_ride_request_id"):
-        st.success(t("Course acceptée · vous êtes occupé.", "قبلتي الكورسة · دابا راك مشغول."))
-        if st.button(t("✅ Terminer la course", "✅ ساليت الكورسة"), key="finish_accepted_ride", use_container_width=True):
-            st.session_state.pop("accepted_ride_request_id", None)
-            st.session_state.driver_mark_available = True
-            st.rerun()
+    if active_ride:
+        st.markdown(
+            f"<div class='card' style='margin:.5rem 0'><b>{t('Course en cours', 'الكورسة خدامة')}</b><br>"
+            f"{html.escape(active_ride.get('origin_city', ''))} → {html.escape(active_ride.get('destination_city', ''))} · "
+            f"<span class='fare'>{money(float(active_ride.get('fare_mad', 0) or 0))}</span></div>",
+            unsafe_allow_html=True,
+        )
+        if st.button(t("✅ Terminer la course", "✅ ساليت الكورسة"), key="finish_accepted_ride", type="primary", use_container_width=True):
+            ride_id = str(active_ride["id"])
+            fare = float(active_ride.get("fare_mad", 0) or 0)
+            finance_status = record_driver_finance(
+                "revenue", "course", fare, date.today().isoformat(),
+                note=f"Course {active_ride.get('origin_city', '')} → {active_ride.get('destination_city', '')}",
+                record_id=f"ride-{ride_id}",
+            )
+            record_driver_activity_entry(
+                "ride_completed",
+                f"Course terminée · {active_ride.get('origin_city', '')} → {active_ride.get('destination_city', '')} · {money(fare)}",
+                record_id=f"ride-done-{ride_id}",
+            )
+            try:
+                if active_ride.get("_storage") == "cloud" or (is_real_user and supabase_storage_configured()):
+                    completed = complete_ride_request_cloud(ride_id, driver_user_id)
+                else:
+                    completed = False
+                    store = shared_ride_request_store()
+                    with store["lock"]:
+                        for item in store["items"]:
+                            if str(item.get("id")) == ride_id and item.get("status") == "in_progress" and item.get("driver_user_id") == driver_user_id:
+                                item["status"] = "completed"
+                                item["completed_at"] = datetime.now().astimezone().isoformat()
+                                completed = True
+                                break
+            except requests.RequestException:
+                completed = False
+            if completed:
+                st.session_state.pop("accepted_ride_request_id", None)
+                st.session_state.driver_mark_available = True
+                st.session_state.driver_action_notice = ("success", t("Course terminée · gains ajoutés automatiquement.", "سالّيتي الكورسة · تزادو الفلوس بوحدهم."))
+                st.rerun()
+            else:
+                st.warning(t("La course reste en cours : vérifiez la connexion puis réessayez.", "الكورسة باقية خدامة: تأكد من الريزو وعاود."))
     top_today = date.today().isoformat()
     top_today_rows = [row for row in st.session_state.driver_finance_records if row.get("day") == top_today]
     top_net = sum(float(row["amount"]) if row["record_type"] == "revenue" else -float(row["amount"]) for row in top_today_rows)
@@ -1737,7 +2023,7 @@ elif mode == "🚕 Chauffeur":
                     cloud_error = True
             store = shared_ride_request_store()
             with store["lock"]:
-                local_requests = [item.copy() for item in store["items"] if item.get("status") == "open"]
+                local_requests = [item.copy() for item in store["items"] if item.get("status") in {"pending", "open"}]
             cloud_ids = {str(item["id"]) for item in available_ride_requests}
             available_ride_requests.extend(
                 {**item, "_storage": "memory"}
@@ -1798,10 +2084,11 @@ elif mode == "🚕 Chauffeur":
                                     store = shared_ride_request_store()
                                     with store["lock"]:
                                         for stored_request in store["items"]:
-                                            if stored_request["id"] == request_id and stored_request.get("status") == "open":
-                                                stored_request["status"] = "accepted"
+                                            if stored_request["id"] == request_id and stored_request.get("status") in {"pending", "open"}:
+                                                stored_request["status"] = "in_progress"
                                                 stored_request["driver_user_id"] = st.session_state.get("active_user_id", "driver")
                                                 stored_request["accepted_at"] = datetime.now().astimezone().isoformat()
+                                                stored_request["started_at"] = stored_request["accepted_at"]
                                                 accepted = True
                                                 break
                             except requests.RequestException:
@@ -1891,6 +2178,15 @@ elif mode == "🚕 Chauffeur":
             line_col, departure_col = st.columns(2)
             with line_col:
                 grand_line = st.selectbox(t("Ligne", "الخط"), GRAND_TAXI_LINES, format_func=grand_line_label, key="grand_taxi_line")
+                route_fares = {
+                    "Casablanca ↔ Rabat": 40, "Rabat ↔ Kénitra": 25,
+                    "Tanger ↔ Tétouan": 30, "Fès ↔ Meknès": 25,
+                    "Marrakech ↔ Essaouira": 80,
+                }
+                if st.session_state.get("grand_taxi_last_line") != grand_line:
+                    st.session_state.grand_taxi_last_line = grand_line
+                    st.session_state.grand_taxi_fare_per_passenger = float(route_fares.get(grand_line, 30))
+                    st.session_state.grand_taxi_available_seats = 6
                 if grand_line == "Autre ligne fixe":
                     grand_line = st.text_input(t("Nom de la ligne", "سمية الخط"), key="grand_taxi_custom_line").strip() or t("Ligne à préciser", "خط للتحديد")
             with departure_col:
@@ -2409,6 +2705,37 @@ else:
         })
     sorted_driver_ids = sorted(driver_profiles, key=lambda key: driver_profiles[key].get("driver", "").casefold())
 
+    linked_driver_finance = {}
+    linked_driver_entries = {}
+    finance_store = shared_driver_finance_store()
+    entry_store = shared_driver_entry_store()
+    for driver_id in sorted_driver_ids:
+        profile = driver_profiles[driver_id]
+        phone_value = profile.get("driver_phone", "")
+        if not phone_value:
+            continue
+        try:
+            normalized_phone = normalize_phone_number(phone_value)
+        except ValueError:
+            continue
+        candidate_user_ids = ["phone:" + normalized_phone, "demo:" + normalized_phone]
+        finance_rows = []
+        entry_rows = []
+        if owner_demo_mode or not is_real_user:
+            with finance_store["lock"]:
+                finance_rows = [row.copy() for row in finance_store["items"] if row.get("user_id") in candidate_user_ids]
+            with entry_store["lock"]:
+                entry_rows = [row.copy() for row in entry_store["items"] if row.get("user_id") in candidate_user_ids]
+        elif supabase_storage_configured():
+            for linked_user_id in candidate_user_ids:
+                try:
+                    finance_rows.extend(load_driver_finance_cloud(linked_user_id))
+                    entry_rows.extend(load_driver_entries_cloud(linked_user_id))
+                except (requests.RequestException, ValueError, KeyError, TypeError):
+                    continue
+        linked_driver_finance[driver_id] = finance_rows
+        linked_driver_entries[driver_id] = entry_rows
+
     driver_daily_records = [record for record in owner_data if record.get("record_type") == "driver_daily"]
     maintenance_records = [record for record in owner_data if record.get("record_type") == "maintenance"]
     period_driver_records = [
@@ -2421,9 +2748,40 @@ else:
         if (owner_day(record, record.get("payload", {})) or date.min) >= period_start
         and (owner_day(record, record.get("payload", {})) or date.max) <= today
     ]
-    period_revenue = sum(float(record["payload"].get("amount", 0) or 0) for record in period_driver_records)
+    manual_driver_days = {
+        (str(record.get("payload", {}).get("driver_id") or ""), owner_day(record, record.get("payload", {})))
+        for record in period_driver_records
+    }
+    linked_revenue_records = []
+    for driver_id, rows in linked_driver_finance.items():
+        profile = driver_profiles[driver_id]
+        for row in rows:
+            row_day = None
+            try:
+                row_day = datetime.strptime(str(row.get("day", ""))[:10], "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if row.get("record_type") != "revenue" or not (period_start <= row_day <= today):
+                continue
+            if (str(driver_id), row_day) in manual_driver_days:
+                continue
+            linked_revenue_records.append((driver_id, row))
+    period_revenue = (
+        sum(float(record["payload"].get("amount", 0) or 0) for record in period_driver_records)
+        + sum(float(row.get("amount", 0) or 0) for _driver_id, row in linked_revenue_records)
+    )
     period_maintenance_cost = sum(float(record["payload"].get("cost", 0) or 0) for record in period_maintenance_records)
-    period_owner_share = sum(float(record["payload"].get("owner_share", 0) or 0) for record in period_driver_records)
+    linked_owner_share = 0.0
+    for driver_id, row in linked_revenue_records:
+        profile = driver_profiles[driver_id]
+        amount = float(row.get("amount", 0) or 0)
+        settlement_type = profile.get("settlement_type", "percentage")
+        settlement_value = float(profile.get("settlement_value", 0) or 0)
+        linked_owner_share += amount * settlement_value / 100 if settlement_type == "percentage" else min(amount, settlement_value)
+    period_owner_share = (
+        sum(float(record["payload"].get("owner_share", 0) or 0) for record in period_driver_records)
+        + linked_owner_share
+    )
     period_owner_paid = sum(
         float(record["payload"].get("owner_paid", record["payload"].get("owner_share", 0)) or 0)
         for record in period_driver_records
@@ -2464,8 +2822,31 @@ else:
         km_left = next_due_km - int(current_km) if next_due_km and current_km is not None else None
         if (due_date is not None and due_date <= today + timedelta(days=30)) or (km_left is not None and km_left <= 500):
             maintenance_alert_count += 1
+    linked_user_to_driver = {}
+    for driver_id, profile in driver_profiles.items():
+        try:
+            phone = normalize_phone_number(profile.get("driver_phone", ""))
+        except ValueError:
+            continue
+        for linked_user_id in ("phone:" + phone, "demo:" + phone):
+            linked_user_to_driver[linked_user_id] = driver_id
+    active_driver_ids = set()
+    ride_store = shared_ride_request_store()
+    with ride_store["lock"]:
+        for ride in ride_store["items"]:
+            linked_driver = linked_user_to_driver.get(ride.get("driver_user_id"))
+            if linked_driver and ride.get("status") == "in_progress":
+                active_driver_ids.add(linked_driver)
+    if is_real_user and supabase_storage_configured():
+        for linked_user_id, linked_driver in linked_user_to_driver.items():
+            try:
+                if load_driver_active_ride_cloud(linked_user_id):
+                    active_driver_ids.add(linked_driver)
+            except requests.RequestException:
+                continue
     dashboard_metrics = [
         ("Véhicules suivis", str(len(vehicles_tracked))),
+        ("Taxis en course", str(len(active_driver_ids))),
         ("Recettes taxis", money(period_revenue)),
         ("Net propriétaire", money(net_period)),
         ("Entretien", money(period_maintenance_cost)),
@@ -2508,6 +2889,33 @@ else:
         if record_day and period_start <= record_day <= today:
             period_share_by_driver[driver_id] = period_share_by_driver.get(driver_id, 0.0) + float(payload.get("owner_share", 0) or 0)
 
+    for profile_id, rows in linked_driver_finance.items():
+        profile = driver_profiles[profile_id]
+        for row in rows:
+            try:
+                record_day = datetime.strptime(str(row.get("day", ""))[:10], "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if row.get("record_type") != "revenue":
+                continue
+            amount = float(row.get("amount", 0) or 0)
+            if (profile_id, record_day) in manual_driver_days:
+                continue
+            if record_day == today:
+                current = today_by_driver.setdefault(profile_id, {"amount": 0.0, "rides": 0})
+                current["amount"] += amount
+                if row.get("category", "").casefold() in {"course", "trip"}:
+                    current["rides"] += 1
+            if today - timedelta(days=today.weekday()) <= record_day <= today:
+                week_by_driver[profile_id] = week_by_driver.get(profile_id, 0.0) + amount
+            if record_day.replace(day=1) == today.replace(day=1):
+                month_by_driver[profile_id] = month_by_driver.get(profile_id, 0.0) + amount
+            if period_start <= record_day <= today:
+                settlement_type = profile.get("settlement_type", "percentage")
+                settlement_value = float(profile.get("settlement_value", 0) or 0)
+                owner_share = amount * settlement_value / 100 if settlement_type == "percentage" else min(amount, settlement_value)
+                period_share_by_driver[profile_id] = period_share_by_driver.get(profile_id, 0.0) + owner_share
+
     st.markdown("## 👥 Chauffeurs et recettes")
     st.caption("Ajoutez chaque chauffeur une fois, puis choisissez son nom pour enregistrer sa journée.")
     with st.expander("＋ Ajouter un chauffeur", expanded=not bool(driver_profiles)):
@@ -2520,6 +2928,7 @@ else:
         with st.form("owner_add_driver_profile_form"):
             new_driver_name = st.text_input("Nom du chauffeur", key="owner_new_driver_name")
             new_driver_vehicle = st.text_input("Véhicule / matricule", key="owner_new_driver_vehicle")
+            new_driver_phone = st.text_input("Téléphone du compte chauffeur (pour relier ses courses)", placeholder="+212 6 12 34 56 78", key="owner_new_driver_phone")
             settlement_value = st.number_input(
                 "Pourcentage de la recette" if settlement_type == "percentage" else "Montant journalier (MAD)",
                 min_value=0.0, max_value=100.0 if settlement_type == "percentage" else 10000.0,
@@ -2531,6 +2940,13 @@ else:
             if not new_driver_name.strip() or not new_driver_vehicle.strip():
                 st.warning("Renseignez le nom et le véhicule.")
             else:
+                normalized_driver_phone = ""
+                if new_driver_phone.strip():
+                    try:
+                        normalized_driver_phone = normalize_phone_number(new_driver_phone)
+                    except ValueError as error:
+                        st.warning(str(error))
+                        st.stop()
                 profile_id = uuid.uuid5(
                     uuid.NAMESPACE_URL,
                     f"driver:{new_driver_name.strip().casefold()}:{new_driver_vehicle.strip().casefold()}",
@@ -2544,7 +2960,7 @@ else:
                     {
                         "driver_id": profile_id, "driver": new_driver_name.strip(),
                         "vehicle": new_driver_vehicle.strip(), "settlement_type": settlement_type,
-                        "settlement_value": float(settlement_value),
+                        "settlement_value": float(settlement_value), "driver_phone": normalized_driver_phone,
                     },
                     record_id=profile_record_id, demo=owner_demo_mode,
                 )
@@ -2602,7 +3018,7 @@ else:
                 record for record in period_driver_records
                 if driver_id_for_payload(record.get("payload", {})) == driver_id
             ]
-            driver_share = sum(float(record["payload"].get("owner_share", 0) or 0) for record in period_driver_rows)
+            driver_share = period_share_by_driver.get(driver_id, 0.0)
             driver_paid = sum(
                 float(record["payload"].get("owner_paid", record["payload"].get("owner_share", 0)) or 0)
                 for record in period_driver_rows
@@ -2639,6 +3055,21 @@ else:
                 f"À recevoir : {money(period_owner_due)}"
             )
             st.link_button("Partager le résumé WhatsApp", f"https://wa.me/?text={quote(whatsapp_text)}", use_container_width=True)
+
+    recent_linked_activity = []
+    for driver_id, rows in linked_driver_entries.items():
+        profile = driver_profiles[driver_id]
+        for row in rows:
+            recent_linked_activity.append({
+                "Chauffeur": profile.get("driver", ""),
+                "Véhicule": profile.get("vehicle", ""),
+                "Activité": row.get("text", ""),
+                "Heure": row.get("created_at", ""),
+            })
+    if recent_linked_activity:
+        st.markdown("### Activité récente des chauffeurs")
+        activity_df = pd.DataFrame(recent_linked_activity).sort_values("Heure", ascending=False).head(12)
+        st.dataframe(activity_df, hide_index=True, use_container_width=True)
 
     st.markdown("## 🛠️ Entretien et kilométrage")
     st.caption("Choisissez la voiture, notez le kilométrage et la prochaine date ou distance d’entretien.")
@@ -2687,6 +3118,7 @@ else:
             help="Pour une vidange, choisissez souvent 8 000 ou 10 000 km selon le véhicule.",
         )
         maintenance_cost = st.number_input("Coût (MAD)", min_value=0.0, step=50.0, key="owner_maintenance_cost")
+        maintenance_note = st.text_input("Note (facultatif)", placeholder="Ex. pneus avant à surveiller", key="owner_maintenance_note")
         save_maintenance = st.form_submit_button("Enregistrer l’entretien", type="primary", use_container_width=True)
     if save_maintenance:
         if not maintenance_vehicle:
@@ -2700,6 +3132,7 @@ else:
                     "last_date": maintenance_last_date.isoformat(), "next_due": maintenance_next_due.isoformat(),
                     "cost": float(maintenance_cost), "current_km": int(maintenance_current_km),
                     "interval_km": int(maintenance_interval_km), "next_due_km": next_km,
+                    "note": maintenance_note.strip(),
                 },
                 demo=owner_demo_mode,
             )
@@ -2770,6 +3203,10 @@ else:
                 message_parts.append(f"date {alert['due_date'].strftime('%d/%m/%Y')}")
             if alert["km_left"] is not None:
                 message_parts.append(f"prochain à {maintenance_schedule[alert['vehicle']]['next_due_km']:,} km ({alert['km_left']:,} restants)")
+            alert_record = max(maintenance_by_vehicle[alert["vehicle"]], key=lambda item: item.get("created_at", ""))
+            note = alert_record.get("payload", {}).get("note", "").strip()
+            if note:
+                message_parts.append(html.escape(note))
             (st.error if alert["overdue"] else st.warning)(" · ".join(message_parts))
     elif maintenance_records:
         st.success("Aucune échéance proche.")

@@ -136,6 +136,16 @@ TRAVELLER_LANGUAGES = {
     "العربية · Arabe": ("ar", "ar"), "Polski · Polonais": ("pl", "pl-PL"),
     "Svenska · Suédois": ("sv", "sv-SE"), "Bahasa Indonesia · Indonésien": ("id", "id-ID"),
     "Українська · Ukrainien": ("uk", "uk-UA"), "বাংলা · Bengali": ("bn", "bn-BD"),
+    "Ελληνικά · Grec": ("el", "el-GR"), "Čeština · Tchèque": ("cs", "cs-CZ"),
+    "Română · Roumain": ("ro", "ro-RO"), "עברית · Hébreu": ("he", "he-IL"),
+    "ไทย · Thaï": ("th", "th-TH"), "Tiếng Việt · Vietnamien": ("vi", "vi-VN"),
+    "Bahasa Melayu · Malais": ("ms", "ms-MY"), "Filipino · Philippin": ("tl", "tl-PH"),
+    "فارسی · Persan": ("fa", "fa-IR"), "Kiswahili · Swahili": ("sw", "sw-KE"),
+    "Norsk · Norvégien": ("no", "no-NO"), "Dansk · Danois": ("da", "da-DK"),
+    "Suomi · Finnois": ("fi", "fi-FI"), "Hrvatski · Croate": ("hr", "hr-HR"),
+    "Српски · Serbe": ("sr", "sr-RS"), "Български · Bulgare": ("bg", "bg-BG"),
+    "Lietuvių · Lituanien": ("lt", "lt-LT"), "Latviešu · Letton": ("lv", "lv-LV"),
+    "Eesti · Estonien": ("et", "et-EE"),
 }
 
 FALLBACK_CITIES = {
@@ -216,6 +226,16 @@ TRAVELLER_LANGUAGES_DARIJA = {
     "العربية · Arabe": "العربية", "Polski · Polonais": "البولندية",
     "Svenska · Suédois": "السويدية", "Bahasa Indonesia · Indonésien": "الإندونيسية",
     "Українська · Ukrainien": "الأوكرانية", "বাংলা · Bengali": "البنغالية",
+    "Ελληνικά · Grec": "اليونانية", "Čeština · Tchèque": "التشيكية",
+    "Română · Roumain": "الرومانية", "עברית · Hébreu": "العبرية",
+    "ไทย · Thaï": "التايلاندية", "Tiếng Việt · Vietnamien": "الفيتنامية",
+    "Bahasa Melayu · Malais": "الملايوية", "Filipino · Philippin": "الفلبينية",
+    "فارسی · Persan": "الفارسية", "Kiswahili · Swahili": "السواحيلية",
+    "Norsk · Norvégien": "النرويجية", "Dansk · Danois": "الدنماركية",
+    "Suomi · Finnois": "الفنلندية", "Hrvatski · Croate": "الكرواتية",
+    "Српски · Serbe": "الصربية", "Български · Bulgare": "البلغارية",
+    "Lietuvių · Lituanien": "الليتوانية", "Latviešu · Letton": "اللاتفية",
+    "Eesti · Estonien": "الإستونية",
 }
 
 DRIVER_EXPENSES = {
@@ -802,7 +822,7 @@ class TranslationUnavailable(Exception):
 
 
 @st.cache_data(ttl=1800, max_entries=256, show_spinner=False)
-def translate_darija_text(text, target_language):
+def translate_darija_text(text, target_language, source_language="ar"):
     """Essaie plusieurs fournisseurs afin d’éviter un blocage sur un quota partagé."""
     if len(text.encode("utf-8")) > 500:
         raise ValueError("Le message est trop long. Enregistrez une phrase plus courte.")
@@ -841,7 +861,7 @@ def translate_darija_text(text, target_language):
             if provider_type == "libretranslate":
                 response = requests.post(
                     endpoint,
-                    json={"q": text, "source": "ar", "target": target_language, "format": "text"},
+                    json={"q": text, "source": source_language, "target": target_language, "format": "text"},
                     timeout=8,
                 )
                 response.raise_for_status()
@@ -850,7 +870,7 @@ def translate_darija_text(text, target_language):
                 response = requests.post(
                     endpoint,
                     params={"key": google_key},
-                    json={"q": text, "source": "ar", "target": target_language, "format": "text"},
+                    json={"q": text, "source": source_language, "target": target_language, "format": "text"},
                     timeout=12,
                 )
                 response.raise_for_status()
@@ -860,7 +880,7 @@ def translate_darija_text(text, target_language):
                     endpoint,
                     params={
                         "client": "gtx",
-                        "sl": "ar",
+                        "sl": source_language,
                         "tl": target_language,
                         "dt": "t",
                         "q": text,
@@ -872,7 +892,7 @@ def translate_darija_text(text, target_language):
                 segments = response.json()[0]
                 translated = "".join(segment[0] for segment in segments if segment and segment[0]).strip()
             else:
-                memory_params = {"q": text, "langpair": f"ar|{target_language}"}
+                memory_params = {"q": text, "langpair": f"{source_language}|{target_language}"}
                 contact_email = optional_secret("MYMEMORY_EMAIL")
                 if contact_email:
                     memory_params["de"] = contact_email
@@ -895,6 +915,18 @@ def translate_darija_text(text, target_language):
         "Aucun service de traduction n’a répondu. Votre phrase est conservée : "
         "réessayez ou configurez GOOGLE_TRANSLATE_API_KEY dans les secrets Streamlit."
     )
+
+
+def waze_deep_link(destination, avoid_tolls=False):
+    """Ouvre Waze sur une destination; la navigation est assurée par Waze."""
+    params = [
+        "q=" + quote(destination, safe=""),
+        "navigate=yes",
+        "vehicle_type=taxi",
+        f"avoid_tolls={'true' if avoid_tolls else 'false'}",
+        "utm_source=TAXIYA",
+    ]
+    return "https://waze.com/ul?" + "&".join(params)
 
 
 def transcribe_darija_audio(audio_upload):
@@ -1364,6 +1396,48 @@ if mode == "🧳 Voyageur":
             st.map(coords, color="#111111", size=110, use_container_width=True)
             st.markdown(f"<div class='fine'>📍 <b>{origin['name']}</b> → 🏁 <b>{destination['name']}</b></div>", unsafe_allow_html=True)
 
+        with st.expander("🌍 Traduire vers la darija", expanded=False):
+            st.caption("Choisissez la langue de votre message. La traduction en darija est approximative et peut apparaître en arabe standard.")
+            with st.form("traveller_darija_translate_form"):
+                source_label = st.selectbox(
+                    "Langue de votre message",
+                    list(TRAVELLER_LANGUAGES),
+                    key="traveller_translation_source_language",
+                )
+                source_text = st.text_area(
+                    "Votre message",
+                    placeholder="Écrivez une phrase à montrer au chauffeur…",
+                    max_chars=500,
+                    key="traveller_translation_source_text",
+                )
+                translate_traveller = st.form_submit_button("Traduire en darija", type="primary", use_container_width=True)
+            if translate_traveller:
+                if not source_text.strip():
+                    st.warning("Écrivez une phrase à traduire.")
+                else:
+                    try:
+                        translated, provider = translate_darija_text(
+                            source_text.strip(), "ar", source_language=TRAVELLER_LANGUAGES[source_label][0]
+                        )
+                        st.session_state.traveller_translation_result = {
+                            "source": source_text.strip(),
+                            "translation": translated,
+                            "language": source_label,
+                            "provider": provider,
+                        }
+                    except (TranslationUnavailable, ValueError):
+                        st.warning("Traduction indisponible pour le moment. Votre texte est conservé; réessayez dans un instant.")
+            translation_result = st.session_state.get("traveller_translation_result")
+            if translation_result:
+                st.markdown("**Votre message**")
+                st.write(translation_result["source"])
+                st.markdown("**À montrer au chauffeur · دارجة تقريبية**")
+                st.markdown(
+                    f"<div class='card' dir='rtl' style='font-size:1.45rem;min-height:4.5rem'>{html.escape(translation_result['translation'])}</div>",
+                    unsafe_allow_html=True,
+                )
+                audio_player(translation_result["translation"], "ar", "🔊 Écouter la traduction")
+
     receipt = st.session_state.receipt
     if receipt:
         st.write("")
@@ -1529,12 +1603,21 @@ elif mode == "🚕 Chauffeur":
             horizontal=True,
             key="driver_vehicle_type",
         )
+        avoid_tolls = st.toggle(
+            t("Éviter les péages dans Waze", "بلا أوطروط فـ Waze"),
+            value=False,
+            key="driver_waze_avoid_tolls",
+        )
 
         try:
             driver_city_data = load_cities()
             driver_city_names = sorted({city["name"] for city in driver_city_data.values()}, key=str.casefold)
         except (requests.RequestException, ValueError, KeyError):
-            driver_city_names = sorted({city["name"] for city in FALLBACK_CITIES.values()}, key=str.casefold)
+            driver_city_data = {
+                name: {"name": name, "lat": point[0], "lon": point[1]}
+                for name, point in FALLBACK_CITIES.items()
+            }
+            driver_city_names = sorted(driver_city_data, key=str.casefold)
         if not driver_city_names:
             driver_city_names = ["Casablanca", "Rabat"]
         default_city_index = next((index for index, name in enumerate(driver_city_names) if name.casefold() == "casablanca"), 0)
@@ -1558,7 +1641,7 @@ elif mode == "🚕 Chauffeur":
         st.markdown("<div id='driver-rides'></div>", unsafe_allow_html=True)
 
         @st.fragment(run_every="15s")
-        def render_driver_ride_requests(origin_city, destination_city, taxi_kind):
+        def render_driver_ride_requests(origin_city, destination_city, taxi_kind, avoid_tolls):
             available_ride_requests = []
             cloud_error = False
             if supabase_storage_configured():
@@ -1604,7 +1687,7 @@ elif mode == "🚕 Chauffeur":
                         estimated_km = max(3, haversine_km(origin_data, destination_data) * 1.25)
                         estimated_minutes = max(10, round(estimated_km * 2.5))
                         route_estimate = f" · {estimated_km:.0f} km · {estimated_minutes} min"
-                    card_col, accept_col, ignore_col = st.columns([3, 1, 1])
+                    card_col, waze_col, accept_col, ignore_col = st.columns([3, 1.1, 1, 1])
                     with card_col:
                         st.markdown(
                             f"<div class='card' style='padding:1rem;margin-bottom:.4rem'>"
@@ -1613,6 +1696,13 @@ elif mode == "🚕 Chauffeur":
                             f"<div style='font-size:1.05rem'>👥 {int(ride_request['passenger_count'])} · 🚕 {html.escape(ride_request['taxi_type'])}{html.escape(route_estimate)}</div>"
                             f"<div class='fare' style='font-size:2rem;margin-top:.2rem'>{money(float(ride_request['fare_mad']))}</div></div>",
                             unsafe_allow_html=True,
+                        )
+                    with waze_col:
+                        pickup_destination = f"{ride_request['pickup_point']}, {ride_request['origin_city']}, Maroc"
+                        st.link_button(
+                            "🧭 Waze",
+                            waze_deep_link(pickup_destination, avoid_tolls),
+                            use_container_width=True,
                         )
                     with accept_col:
                         if st.button(t("Accepter", "قبل"), key=f"accept_ride_{request_id}", type="primary", use_container_width=True):
@@ -1648,7 +1738,7 @@ elif mode == "🚕 Chauffeur":
                     st.caption(t("Mode démonstration : commandes partagées entre les sessions ouvertes sur ce serveur.", "نسخة تجريبية: الطلبات كيتشاركو بين الجلسات المفتوحة فهاد السيرفر."))
 
         if available:
-            render_driver_ride_requests(driver_current_city, driver_target_city, driver_vehicle_type)
+            render_driver_ride_requests(driver_current_city, driver_target_city, driver_vehicle_type, avoid_tolls)
         else:
             st.info(t("Passez en mode Disponible pour recevoir les commandes.", "خاصك تكون متاح باش يبانولك الطلبات."))
 
@@ -1706,8 +1796,8 @@ elif mode == "🚕 Chauffeur":
                     unsafe_allow_html=True,
                 )
             gps_destination = recommended_zones[0][0] if recommended_zones else "taxi " + driver_current_city
-            gps_url = "https://www.google.com/maps/dir/?api=1&origin=My+Location&destination=" + quote(gps_destination + ", " + driver_current_city) + "&travelmode=driving"
-            st.link_button(t("🧭 Lancer le GPS", "🧭 حلّ GPS"), gps_url, use_container_width=True)
+            gps_url = waze_deep_link(f"{gps_destination}, {driver_current_city}, Maroc", avoid_tolls)
+            st.link_button(t("🧭 Ouvrir dans Waze", "🧭 حلّ Waze"), gps_url, use_container_width=True)
         else:
             st.markdown(f"## 🚕 {t('Ligne et places', 'الخط والبلايص')}")
             pending_seats = st.session_state.pop("driver_grand_taxi_seats_pending", None)
@@ -1758,6 +1848,31 @@ elif mode == "🚕 Chauffeur":
                             f"{money(record['fare_per_passenger'])} {t('par personne', 'لكل راكب')}"
                         )
             st.caption(t("Confirmez le départ et le prix avant de partir.", "تأكد من وقت الخروج والثمن قبل ما تمشي."))
+
+        st.markdown(f"### 🗺️ {t('Carte Waze et trafic', 'خريطة Waze والزحام')}")
+        show_waze_map = st.toggle(
+            t("Afficher la carte trafic", "بين الخريطة ديال الزحام"),
+            value=False,
+            key="driver_show_waze_map",
+            help=t("La carte est chargée seulement à la demande pour économiser les données mobiles.", "الخريطة كتتحمل غير ملي كتطلبها باش نوفروا الأنترنت."),
+        )
+        if show_waze_map:
+            city_data_for_map = next(
+                (city for city in driver_city_data.values() if city["name"].casefold() == driver_current_city.casefold()),
+                None,
+            )
+            if city_data_for_map:
+                waze_map_url = (
+                    "https://embed.waze.com/iframe?zoom=12"
+                    f"&lat={float(city_data_for_map['lat']):.6f}&lon={float(city_data_for_map['lon']):.6f}&pin=1"
+                )
+                st.components.v1.iframe(waze_map_url, height=420, scrolling=False)
+                st.caption(t(
+                    "Trafic Waze indicatif pour le centre de la ville. Touchez Waze sur une course pour lancer l’itinéraire et la navigation vocale dans l’application Waze.",
+                    "الزحام تقريبي فوسط المدينة. ضغط على Waze حدّ الطلب باش تبدا الطريق والصوت فالتطبيق.",
+                ))
+            else:
+                st.info(t("Carte momentanément indisponible.", "الخريطة ما متوفراش دابا."))
 
         st.markdown(f"## 🎙️ {t('Parlez, je m’occupe du reste', 'هضر وأنا نسجل')}")
         st.caption(t(

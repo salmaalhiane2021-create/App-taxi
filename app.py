@@ -87,6 +87,12 @@ st.markdown(
     .taxiya-brand { display:flex; align-items:center; gap:.65rem; font-size:1.22rem; font-weight:850; letter-spacing:-.04em; color:var(--ink); }
     .taxiya-brand-mark { display:inline-grid; place-items:center; width:2.35rem; height:2.35rem; border-radius:12px; background:var(--accent); font-size:1.3rem; }
     .top-role { display:inline-flex; align-items:center; border:1px solid var(--line); background:var(--surface); border-radius:99px; padding:.45rem .85rem; font-weight:750; }
+.driver-status { display:flex; align-items:center; gap:.8rem; padding:.85rem 1rem; border-radius:16px; border:1px solid #cce8a5; background:#f1f9e6; color:#273718; }
+.driver-status-dot { width:.8rem; height:.8rem; flex:0 0 auto; border-radius:50%; background:#49a84a; box-shadow:0 0 0 5px #49a84a20; }
+.driver-status small { display:block; margin-top:.1rem; color:#5b6651; }
+.driver-status.is-offline { background:#fff1ee; border-color:#f0c6bd; color:#612d24; }
+.driver-status.is-offline .driver-status-dot { background:#d45445; box-shadow:0 0 0 5px #d4544520; }
+.driver-status.is-offline small { color:#77524b; }
     @media (max-width: 768px) {
         [data-testid="stAppViewContainer"] .main .block-container { padding:1rem .85rem 5rem; max-width:100%; }
         [data-testid="stHorizontalBlock"] { flex-wrap:wrap; gap:.65rem; }
@@ -1267,12 +1273,12 @@ with st.container(border=True):
 
 
 if mode == "🧳 Voyageur":
-    header("", "Réserver un taxi", "1. Choisissez le trajet. 2. Indiquez le taxi et les voyageurs. 3. Vérifiez le prix.")
+    header("", "Où allez-vous ?", "Choisissez votre destination, vérifiez l’estimation et commandez votre taxi.")
 
     st.write("")
-    left, right = st.columns([1.12, .88], gap="large")
+    left, right = st.columns([.9, 1.1], gap="large")
     with left:
-        st.markdown('<div class="card-title">1 · Votre trajet</div>', unsafe_allow_html=True)
+        st.markdown('<div class="card-title">Votre trajet</div>', unsafe_allow_html=True)
         try:
             city_data = load_cities()
             city_source_note = ""
@@ -1289,56 +1295,56 @@ if mode == "🧳 Voyageur":
         with origin_col:
             origin_key = st.selectbox("📍 Ville de départ", city_options, index=casablanca_option, key="origin_city")
         with destination_col:
-            destination_key = st.selectbox("🏁 Ville d’arrivée", city_options, index=rabat_option, key="destination_city")
+            destination_key = st.selectbox("🎯 Destination", city_options, index=rabat_option, key="destination_city")
         origin, destination = city_data[origin_key], city_data[destination_key]
-        pickup_col, dropoff_col = st.columns(2)
-        with pickup_col:
-            pickup_point = st.selectbox("📍 Point de prise en charge", points_for_city(origin["name"]), key="pickup_point")
-            if pickup_point == "Autre point":
-                pickup_point = st.text_input("Précisez le lieu de départ", key="pickup_custom").strip() or "Lieu à préciser"
-        with dropoff_col:
-            dropoff_point = st.selectbox("🏁 Point d’arrivée", points_for_city(destination["name"]), key="dropoff_point")
-            if dropoff_point == "Autre point":
-                dropoff_point = st.text_input("Précisez le lieu d’arrivée", key="dropoff_custom").strip() or "Lieu à préciser"
-        taxi_col, passenger_col = st.columns(2)
-        with taxi_col:
-            taxi_type = st.selectbox("🚕 Type de taxi", ["Petit taxi", "Grand taxi"], key="taxi_type")
-        passenger_limit = 3 if taxi_type == "Petit taxi" else 6
-        with passenger_col:
-            passenger_count = st.number_input(
-                "👥 Nombre de voyageurs",
-                min_value=1,
-                max_value=passenger_limit,
-                value=1,
-                step=1,
-                key=f"passenger_count_{taxi_type}",
-            )
+        with st.expander("⚙️ Options de course", expanded=False):
+            pickup_col, dropoff_col = st.columns(2)
+            with pickup_col:
+                pickup_point = st.selectbox("📍 Point de prise en charge", points_for_city(origin["name"]), key="pickup_point")
+                if pickup_point == "Autre point":
+                    pickup_point = st.text_input("Précisez le lieu de départ", key="pickup_custom").strip() or "Lieu à préciser"
+            with dropoff_col:
+                dropoff_point = st.selectbox("🏁 Point d’arrivée", points_for_city(destination["name"]), key="dropoff_point")
+                if dropoff_point == "Autre point":
+                    dropoff_point = st.text_input("Précisez le lieu d’arrivée", key="dropoff_custom").strip() or "Lieu à préciser"
+            taxi_col, passenger_col = st.columns(2)
+            with taxi_col:
+                taxi_type = st.selectbox("🚕 Type de taxi", ["Petit taxi", "Grand taxi"], key="taxi_type")
+            passenger_limit = 3 if taxi_type == "Petit taxi" else 6
+            with passenger_col:
+                passenger_count = st.number_input(
+                    "👥 Nombre de voyageurs",
+                    min_value=1,
+                    max_value=passenger_limit,
+                    value=1,
+                    step=1,
+                    key=f"passenger_count_{taxi_type}",
+                )
+            c1, c2 = st.columns(2)
+            with c1:
+                currency = st.selectbox("Afficher le prix en", list(RATES.keys()), format_func=lambda c: f"{c} · {CURRENCY_NAMES[c]}")
+            with c2:
+                payment = st.selectbox("Moyen de paiement", ["Espèces · Cash", "Carte bancaire", "Apple Pay / Google Pay", "Portefeuille mobile"])
         route = f"{origin['name']} → {destination['name']}"
         distance_km = haversine_km(origin, destination) * 1.25
         distance_km = max(3, distance_km)
         base_fare, rate_per_km = (12, 5.5) if taxi_type == "Petit taxi" else (25, 7)
         fare_mad = round(base_fare + distance_km * rate_per_km)
         minutes = max(10, round(distance_km * 2.5))
-        currencies = list(RATES.keys())
-        c1, c2 = st.columns([1, 1])
-        with c1:
-            currency = st.selectbox("Afficher le prix en", currencies, format_func=lambda c: f"{c} · {CURRENCY_NAMES[c]}")
-        with c2:
-            payment = st.selectbox("Moyen de paiement", ["Espèces · Cash", "Carte bancaire", "Apple Pay / Google Pay", "Portefeuille mobile"])
         fx_fare = fare_mad / RATES[currency]
         st.markdown(
             f'<div class="card" style="margin:.8rem 0">'
             f'<div class="metric-label">🚕 Prix estimé · {taxi_type}</div>'
             f'<div class="fare">{money(fx_fare, currency)}</div>'
-            f'<div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min</div>'
+            f'<div class="fine">≈ {money(fare_mad)} · {distance_km:.0f} km · {minutes} min de trajet</div>'
             f'<div class="fine">{passenger_count} voyageur(s)</div></div>',
             unsafe_allow_html=True,
         )
         if city_source_note:
             st.caption(city_source_note)
-        st.caption("Le prix est une estimation. Confirmez le tarif avec le chauffeur avant de partir.")
+        st.caption("Durée de trajet estimative. L’attente dépend de la disponibilité des chauffeurs; le prix est à confirmer avant le départ.")
         st.write("")
-        if st.button("Confirmer ma demande", type="primary", use_container_width=True):
+        if st.button("🚕 Commander un taxi", type="primary", use_container_width=True):
             now = datetime.now().astimezone()
             st.session_state.receipt = {
                 "id": "TX-" + uuid.uuid4().hex[:8].upper(),
@@ -1383,14 +1389,14 @@ if mode == "🧳 Voyageur":
             st.session_state.rides += 1
             st.rerun()
     with right:
-        with st.expander("Voir la carte du trajet"):
-            st.caption("Repère les villes de départ et d’arrivée.")
-            coords = pd.DataFrame({
-                "latitude": [origin["lat"], destination["lat"]],
-                "longitude": [origin["lon"], destination["lon"]],
-            })
-            st.map(coords, color="#111111", size=110, use_container_width=True)
-            st.markdown(f"<div class='fine'>📍 <b>{origin['name']}</b> → 🏁 <b>{destination['name']}</b></div>", unsafe_allow_html=True)
+        st.markdown('<div class="card-title">Votre carte</div>', unsafe_allow_html=True)
+        st.caption("Repères de départ et d’arrivée · centre approximatif des villes")
+        coords = pd.DataFrame({
+            "latitude": [origin["lat"], destination["lat"]],
+            "longitude": [origin["lon"], destination["lon"]],
+        })
+        st.map(coords, color="#a9d83c", size=150, use_container_width=True)
+        st.markdown(f"<div class='fine'>📍 <b>{html.escape(origin['name'])}</b> → 🏁 <b>{html.escape(destination['name'])}</b></div>", unsafe_allow_html=True)
 
         with st.expander("🌍 Traduire vers la darija", expanded=False):
             st.caption("Choisissez la langue de votre message. La traduction en darija est approximative et peut apparaître en arabe standard.")
@@ -1574,7 +1580,14 @@ elif mode == "🚕 Chauffeur":
         if st.session_state.pop("driver_mark_available", False):
             st.session_state.driver_available = True
         available = st.toggle(t("Libre pour une course", "متاح للكورسات"), value=True, key="driver_available")
-        st.markdown(f"### {'🟢 ' + t('LIBRE', 'متاح') if available else '🔴 ' + t('OCCUPÉ', 'مشغول')}")
+        status_label = t("EN LIGNE", "متصل") if available else t("HORS LIGNE", "ما متصلش")
+        status_note = t("Les demandes de course sont visibles.", "طلبات الكورسات باينين ليك.") if available else t("Vous ne recevez pas de demandes.", "ما غاديش يوصلك طلب دابا.")
+        status_class = "is-online" if available else "is-offline"
+        st.markdown(
+            f"<div class='driver-status {status_class}'><span class='driver-status-dot'></span>"
+            f"<div><b>{status_label}</b><small>{status_note}</small></div></div>",
+            unsafe_allow_html=True,
+        )
     if st.session_state.get("accepted_ride_request_id"):
         st.success(t("Course acceptée · vous êtes occupé.", "قبلتي الكورسة · دابا راك مشغول."))
         if st.button(t("✅ Terminer la course", "✅ ساليت الكورسة"), key="finish_accepted_ride", use_container_width=True):
@@ -2258,7 +2271,7 @@ else:
                 st.session_state.owner_history_attempted = False
                 st.rerun()
 
-    header("", "Espace propriétaire · مول الطوموبيل", "Chauffeurs, recettes, véhicules et entretien.")
+    header("", "Vue d’ensemble", "Votre flotte, ses recettes et les prochaines alertes.")
     today = datetime.now().date()
     owner_notice = st.session_state.pop("owner_action_notice", None)
     if owner_notice:
@@ -2342,11 +2355,46 @@ else:
     )
     period_owner_due = max(0.0, period_owner_share - period_owner_paid)
     net_period = period_owner_paid - period_maintenance_cost
-    summary_cols = st.columns(4)
-    summary_cols[0].metric("Recettes brutes des taxis", money(period_revenue))
-    summary_cols[1].metric("Reçu par le propriétaire", money(period_owner_paid))
-    summary_cols[2].metric("Dépenses d’entretien", money(period_maintenance_cost))
-    summary_cols[3].metric("Net propriétaire", money(net_period))
+    vehicles_tracked = {
+        profile.get("vehicle", "").strip() for profile in driver_profiles.values()
+        if profile.get("vehicle", "").strip()
+    } | {
+        record.get("payload", {}).get("vehicle", "").strip() for record in maintenance_records
+        if record.get("payload", {}).get("vehicle", "").strip()
+    }
+    latest_maintenance = {}
+    latest_vehicle_km = {}
+    for record in owner_data:
+        payload = record.get("payload", {})
+        vehicle = payload.get("vehicle", "").strip()
+        if not vehicle:
+            continue
+        if record.get("record_type") == "maintenance":
+            previous = latest_maintenance.get(vehicle)
+            if previous is None or record.get("created_at", "") >= previous.get("created_at", ""):
+                latest_maintenance[vehicle] = record
+        elif record.get("record_type") == "vehicle_odometer" and payload.get("current_km") is not None:
+            previous = latest_vehicle_km.get(vehicle)
+            if previous is None or record.get("created_at", "") >= previous.get("created_at", ""):
+                latest_vehicle_km[vehicle] = int(payload["current_km"])
+    maintenance_alert_count = 0
+    for vehicle, record in latest_maintenance.items():
+        payload = record.get("payload", {})
+        try:
+            due_date = datetime.strptime(payload.get("next_due", ""), "%Y-%m-%d").date()
+        except ValueError:
+            due_date = None
+        current_km = latest_vehicle_km.get(vehicle, payload.get("current_km"))
+        next_due_km = int(payload.get("next_due_km", 0) or 0)
+        km_left = next_due_km - int(current_km) if next_due_km and current_km is not None else None
+        if (due_date is not None and due_date <= today + timedelta(days=30)) or (km_left is not None and km_left <= 500):
+            maintenance_alert_count += 1
+    summary_cols = st.columns(5)
+    summary_cols[0].metric("Véhicules suivis", len(vehicles_tracked))
+    summary_cols[1].metric("Recettes des taxis", money(period_revenue))
+    summary_cols[2].metric("Net propriétaire", money(net_period))
+    summary_cols[3].metric("Entretien", money(period_maintenance_cost))
+    summary_cols[4].metric("Alertes entretien", maintenance_alert_count)
     st.caption(
         f"Part prévue : {money(period_owner_share)} · À recevoir : {money(period_owner_due)}. "
         "Le net correspond au montant reçu par le propriétaire moins l’entretien."

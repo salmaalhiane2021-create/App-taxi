@@ -1,7 +1,6 @@
 import uuid
 import math
 import html
-import hmac
 import io
 import re
 import threading
@@ -418,38 +417,6 @@ def optional_secret(name, section=None):
         return str(values.get(name, "")).strip()
     except Exception:
         return ""
-
-
-def configured_role_for_phone(phone_number):
-    if not phone_number:
-        return "traveller"
-    try:
-        role_settings = st.secrets.get("roles", {})
-    except Exception:
-        role_settings = {}
-    for role in ("driver", "owner"):
-        registry = role_settings.get(f"{role}_registry", {})
-        if not isinstance(registry, dict):
-            registry = {}
-        for number, trusted_id in registry.items():
-            try:
-                normalized_number = normalize_phone_number(str(number))
-            except ValueError:
-                continue
-            if phone_number == normalized_number and str(trusted_id).strip():
-                return role
-    return "traveller"
-
-
-def verify_demo_role_pin(role, pin):
-    expected_pin = optional_secret(f"{role}_pin", "roles")
-    return bool(
-        expected_pin
-        and len(expected_pin) == 4
-        and pin.isdigit()
-        and len(pin) == 4
-        and hmac.compare_digest(pin, expected_pin)
-    )
 
 
 def twilio_auth_configured():
@@ -1085,10 +1052,11 @@ if "owner_demo_records" not in st.session_state:
     st.session_state.owner_demo_records = []
 if "driver_grand_departures" not in st.session_state:
     st.session_state.driver_grand_departures = []
-if st.session_state.get("demo_access_version") != "phone-required-v2":
+if st.session_state.get("demo_access_version") != "profile-selection-v3":
     st.session_state.demo_access = False
     st.session_state.pop("demo_phone", None)
-    st.session_state.demo_access_version = "phone-required-v2"
+    st.session_state.pop("demo_role", None)
+    st.session_state.demo_access_version = "profile-selection-v3"
 st.session_state.setdefault("driver_night_mode", True)
 
 
@@ -1102,9 +1070,21 @@ is_real_user = oidc_logged_in or phone_logged_in
 
 if not is_real_user and (oidc_enabled or phone_auth_enabled):
     st.markdown("## 🚕 TAXIYA")
-    login_subtitle = "Un code SMS suffit pour accéder à l’application." if phone_auth_enabled else "Connectez-vous pour accéder à l’application."
+    login_subtitle = "Choisissez votre profil et connectez-vous avec votre numéro." if phone_auth_enabled else "Choisissez votre profil puis connectez-vous."
     header("", "Connexion rapide", login_subtitle)
+    login_role_labels = {
+        "traveller": "🧳 Voyageur",
+        "driver": "🚕 Chauffeur",
+        "owner": "🧾 Propriétaire",
+    }
+    st.selectbox(
+        "Quel profil voulez-vous ouvrir ?",
+        list(login_role_labels),
+        format_func=lambda value: login_role_labels[value],
+        key="login_role",
+    )
     if oidc_enabled and st.button("Se connecter avec mon compte", type="primary", use_container_width=True):
+        st.session_state.authenticated_role = st.session_state.get("login_role", "traveller")
         st.login()
 
     if phone_auth_enabled:
@@ -1131,6 +1111,7 @@ if not is_real_user and (oidc_enabled or phone_auth_enabled):
                     else:
                         if sent:
                             st.session_state.pending_login_phone = normalized_phone
+                            st.session_state.pending_login_role = st.session_state.get("login_role", "traveller")
                             st.session_state.last_otp_phone = normalized_phone
                             st.session_state.last_otp_sent_at = now_seconds
                             st.session_state.otp_attempts = 0
@@ -1155,6 +1136,7 @@ if not is_real_user and (oidc_enabled or phone_auth_enabled):
                     else:
                         if verified:
                             st.session_state.verified_phone = pending_login_phone
+                            st.session_state.authenticated_role = st.session_state.pop("pending_login_role", "traveller")
                             st.session_state.pop("pending_login_phone", None)
                             st.session_state.pop("otp_attempts", None)
                             st.rerun()
@@ -1166,10 +1148,20 @@ if not is_real_user and (oidc_enabled or phone_auth_enabled):
 if not is_real_user:
     if not st.session_state.get("demo_access", False) or not st.session_state.get("demo_phone"):
         st.markdown("## 🚕 TAXIYA")
-        header("", "Connexion", "Entrez votre numéro pour accéder à la démonstration.")
-        st.info("Le numéro est demandé en mode démo, mais n’est pas confirmé par SMS. Configurez Twilio Verify pour activer la vérification.")
+        header("", "Connexion", "Choisissez votre profil et entrez votre numéro.")
+        st.info("En mode démonstration, le numéro n’est pas confirmé par SMS.")
         with st.form("demo_phone_entry_form"):
             demo_phone_input = st.text_input("📱 Numéro de téléphone · رقم الهاتف", placeholder="+212 6 12 34 56 78")
+            demo_role = st.selectbox(
+                "Profil",
+                ["traveller", "driver", "owner"],
+                format_func=lambda value: {
+                    "traveller": "🧳 Voyageur",
+                    "driver": "🚕 Chauffeur",
+                    "owner": "🧾 Propriétaire",
+                }[value],
+                key="demo_login_role",
+            )
             enter_demo = st.form_submit_button("Entrer dans l’application", type="primary", use_container_width=True)
         if enter_demo:
             try:
@@ -1178,6 +1170,7 @@ if not is_real_user:
                 st.warning(str(error))
             else:
                 st.session_state.demo_access = True
+                st.session_state.demo_role = demo_role
                 st.rerun()
         st.stop()
     st.session_state.setdefault("active_user_id", "demo:" + uuid.uuid4().hex)
@@ -1196,7 +1189,7 @@ ROLE_MODE = {
     "owner": "🧾 Propriétaire",
 }
 if is_real_user:
-    active_role = configured_role_for_phone(verified_phone) if phone_logged_in else "traveller"
+    active_role = st.session_state.get("authenticated_role", "traveller")
 else:
     active_role = st.session_state.get("demo_role", "traveller")
     if active_role not in ROLE_MODE:
@@ -1206,37 +1199,6 @@ mode = ROLE_MODE[active_role]
 driver_night_mode = active_role == "driver" and st.session_state.get("driver_night_mode", True)
 if driver_night_mode:
     st.markdown(f"<style>{DRIVER_DARK_CSS}</style>", unsafe_allow_html=True)
-
-if not is_real_user:
-    with st.expander("🔐 Accès de démonstration Chauffeur / Propriétaire", expanded=False):
-        st.caption("Le Voyageur s’ouvre directement. Les deux espaces professionnels demandent un PIN secret configuré par l’administrateur.")
-        demo_driver_col, demo_owner_col = st.columns(2)
-        for role, column, title in (
-            ("driver", demo_driver_col, "🚕 Accès Chauffeur"),
-            ("owner", demo_owner_col, "🧾 Accès Propriétaire"),
-        ):
-            with column:
-                if not optional_secret(f"{role}_pin", "roles"):
-                    st.caption(f"{title} · PIN à configurer dans les Secrets Streamlit.")
-                    continue
-                with st.form(f"demo_{role}_pin_form"):
-                    role_pin = st.text_input("Code PIN à 4 chiffres", type="password", max_chars=4, key=f"demo_{role}_pin")
-                    unlock_role = st.form_submit_button(title, use_container_width=True)
-                if unlock_role:
-                    attempts_key = f"demo_{role}_pin_attempts"
-                    attempts = st.session_state.get(attempts_key, 0)
-                    if attempts >= 5:
-                        st.error("Trop d’essais. Rechargez la démo pour réessayer.")
-                    elif verify_demo_role_pin(role, role_pin):
-                        st.session_state.demo_role = role
-                        st.session_state.pop(attempts_key, None)
-                        st.rerun()
-                    else:
-                        st.session_state[attempts_key] = attempts + 1
-                        st.warning("Code incorrect.")
-        if active_role != "traveller" and st.button("Quitter l’espace professionnel", key="leave_demo_role"):
-            st.session_state.demo_role = "traveller"
-            st.rerun()
 
 with st.container():
     nav_logo, nav_role, nav_night, nav_exit = st.columns([1.6, 1.5, 1.0, 1.1])
@@ -1248,12 +1210,13 @@ with st.container():
         if active_role == "driver":
             st.toggle("🌙 Nuit", key="driver_night_mode")
     with nav_exit:
-        exit_label = "Déconnexion" if is_real_user else "Changer de numéro"
+        exit_label = "Changer de profil / Déconnexion"
         if st.button(exit_label, key="top_exit_button", use_container_width=True):
             if oidc_logged_in:
                 st.logout()
             for key in (
                 "verified_phone", "active_user_id", "demo_phone", "demo_role",
+                "authenticated_role", "pending_login_role", "pending_login_phone",
                 "driver_destination", "driver_destination_confirmed", "driver_course_draft",
                 "driver_course_confirmed", "driver_pending_audio", "driver_pending_kind",
                 "owner_demo_mode", "owner_data_source", "accepted_ride_request_id",
